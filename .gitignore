@@ -1,0 +1,38 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# --- Virtual environment ---
+.venv/
+venv/
+
+# --- Testing and tooling ---
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Environment and secrets ---
+.env
+.env.*
+!.env.example
+
+# --- Project data (only synthetic samples are committed) ---
+data/input/*
+data/output/*
+!data/input/.gitkeep
+!data/output/.gitkeep
+*.db
+*.sqlite3
+
+# --- IDE / OS ---
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# --- Streamlit ---
+.streamlit/secrets.toml
