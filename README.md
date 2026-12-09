@@ -13,7 +13,8 @@ validates them, detects duplicates, stores the results and generates reports.
 ## Features (Roadmap)
 
 - [x] Project setup and tooling
-- [ ] Text extraction from PDFs (PyMuPDF)
+- [x] Synthetic German invoice generator (reproducible, seed-based)
+- [x] Text extraction from PDFs (PyMuPDF)
 - [ ] OCR for scanned PDFs and images (Tesseract)
 - [ ] Field extraction: invoice number, dates, VAT, net and gross totals
 - [ ] Validation rules (format, date plausibility, VAT and total consistency)
@@ -39,6 +40,9 @@ validates them, detects duplicates, stores the results and generates reports.
 
 ```
 src/autoinvoice/   Application package
+  models.py        Invoice domain model (Decimal money, derived totals)
+  formatting.py    German number and date formatting
+  synthetic/       Synthetic invoice generator and PDF renderer
   extraction/      PDF and OCR text extraction
   validation/      Business rule validation
   storage/         SQLite persistence and duplicate detection
@@ -59,6 +63,26 @@ py -3.13 -m venv .venv
 pip install -r requirements.txt
 pip install -e .
 pytest
+```
+
+## Usage
+
+Generate synthetic invoices (written to `data/samples/` by default):
+
+```powershell
+python scripts/generate_samples.py --count 5 --seed 2026
+```
+
+Print the extracted text of a PDF:
+
+```powershell
+python scripts/extract_text.py data/samples/RE-2026-00001.pdf
+```
+
+Run the tests with a coverage report:
+
+```powershell
+pytest --cov=autoinvoice --cov-report=term-missing
 ```
 
 ## License
