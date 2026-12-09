@@ -10,13 +10,11 @@ from pathlib import Path
 
 import pymupdf
 
+from autoinvoice.extraction.errors import PdfExtractionError
+
 # Fewer non-whitespace characters than this means "no usable text layer".
 # Scanned PDFs sometimes carry a few stray characters (page numbers, watermarks).
 MIN_TEXT_CHARS = 20
-
-
-class PdfExtractionError(Exception):
-    """Raised when a file cannot be read as an unencrypted PDF."""
 
 
 @dataclass(frozen=True, slots=True)

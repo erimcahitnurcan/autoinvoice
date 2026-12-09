@@ -23,14 +23,17 @@ def render_invoice_pdf(invoice: Invoice, path: str | Path) -> Path:
     """Write ``invoice`` to ``path`` as a one-page PDF and return the path."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(render_invoice_pdf_bytes(invoice))
+    return path
 
+
+def render_invoice_pdf_bytes(invoice: Invoice) -> bytes:
+    """Return ``invoice`` as the bytes of a one-page PDF, without touching the disk."""
     with pymupdf.open() as doc:
         page = doc.new_page(width=_PAGE_WIDTH, height=_PAGE_HEIGHT)
         _draw_invoice(page, invoice)
         doc.set_metadata({"title": f"Rechnung {invoice.invoice_number}", "creator": "AutoInvoice"})
-        doc.save(path)
-
-    return path
+        return doc.tobytes()
 
 
 def _draw_invoice(page: pymupdf.Page, invoice: Invoice) -> None:

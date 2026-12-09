@@ -15,7 +15,7 @@ validates them, detects duplicates, stores the results and generates reports.
 - [x] Project setup and tooling
 - [x] Synthetic German invoice generator (reproducible, seed-based)
 - [x] Text extraction from PDFs (PyMuPDF)
-- [ ] OCR for scanned PDFs and images (Tesseract)
+- [x] OCR for scanned PDFs and images (Tesseract), with automatic PDF-text/OCR routing
 - [ ] Field extraction: invoice number, dates, VAT, net and gross totals
 - [ ] Validation rules (format, date plausibility, VAT and total consistency)
 - [ ] Duplicate invoice detection
@@ -42,8 +42,8 @@ validates them, detects duplicates, stores the results and generates reports.
 src/autoinvoice/   Application package
   models.py        Invoice domain model (Decimal money, derived totals)
   formatting.py    German number and date formatting
-  synthetic/       Synthetic invoice generator and PDF renderer
-  extraction/      PDF and OCR text extraction
+  synthetic/       Synthetic invoice generator, PDF renderer and scan simulator
+  extraction/      Text extraction: PDF text layer, Tesseract OCR and a router
   validation/      Business rule validation
   storage/         SQLite persistence and duplicate detection
   reporting/       CSV and Excel export
@@ -65,6 +65,24 @@ pip install -e .
 pytest
 ```
 
+### Tesseract OCR (for scanned invoices)
+
+Tesseract is a separate program. Install it and add the German language model:
+
+```powershell
+winget install -e --id UB-Mannheim.TesseractOCR
+```
+
+Then, in a PowerShell **run as administrator**:
+
+```powershell
+Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata/raw/main/deu.traineddata" -OutFile "C:\Program Files\Tesseract-OCR\tessdata\deu.traineddata"
+```
+
+AutoInvoice finds Tesseract on `PATH` or in `C:\Program Files\Tesseract-OCR`. For other
+locations set `AUTOINVOICE_TESSERACT_CMD` to the full path of `tesseract.exe`.
+Tests marked `ocr` are skipped automatically when Tesseract or the German model is missing.
+
 ## Usage
 
 Generate synthetic invoices (written to `data/samples/` by default):
@@ -73,11 +91,30 @@ Generate synthetic invoices (written to `data/samples/` by default):
 python scripts/generate_samples.py --count 5 --seed 2026
 ```
 
-Print the extracted text of a PDF:
+Also create simulated scans (PNG image and image-only PDF):
 
 ```powershell
-python scripts/extract_text.py data/samples/RE-2026-00001.pdf
+python scripts/generate_samples.py --scan-formats png pdf
 ```
+
+Print the extracted text of any invoice file. Digital PDFs are read directly,
+scanned PDFs and images go through OCR:
+
+```powershell
+python scripts/extract_text.py data/samples/RE-2026-00001.pdf data/samples/RE-2026-00001_scan.png
+```
+
+## How text extraction works
+
+| Input                          | Method                   | Speed           |
+|--------------------------------|--------------------------|-----------------|
+| PDF with text layer            | PyMuPDF reads text       | milliseconds    |
+| PDF without text layer (scan)  | render at 300 DPI → OCR  | ~1–2 s per page |
+| PNG / JPEG / TIFF / BMP        | preprocess → OCR         | ~1–2 s per page |
+
+OCR preprocessing: EXIF orientation fix, grayscale, upscaling of low-resolution images
+and contrast stretching. A denoising median filter was tried and removed: it erased the
+small dots of German umlauts ("Fälligkeitsdatum" became "Falligkeitsdatum").
 
 Run the tests with a coverage report:
 
