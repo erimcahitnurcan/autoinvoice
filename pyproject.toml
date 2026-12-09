@@ -15,7 +15,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra --strict-markers"
+markers = ["ocr: needs the Tesseract binary with German language data (skipped if missing)"]
 
 [tool.ruff]
 line-length = 100

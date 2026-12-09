@@ -8,7 +8,19 @@ from decimal import Decimal
 
 import pytest
 
+from autoinvoice.extraction.ocr import OcrUnavailableError, check_ocr_ready
 from autoinvoice.models import Invoice, LineItem, Party
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Skip tests marked ``ocr`` when Tesseract or its German language data is missing."""
+    try:
+        check_ocr_ready()
+    except OcrUnavailableError as exc:
+        skip = pytest.mark.skip(reason=f"OCR not available: {exc}")
+        for item in items:
+            if "ocr" in item.keywords:
+                item.add_marker(skip)
 
 
 @pytest.fixture

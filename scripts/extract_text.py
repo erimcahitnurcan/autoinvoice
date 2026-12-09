@@ -1,34 +1,39 @@
-"""Print the text layer of one or more PDFs.
+"""Print the text of invoice files (digital PDFs directly, scans via OCR).
 
 Usage (from the project root, with the virtual environment active):
 
     python scripts/extract_text.py data/samples/RE-2026-00001.pdf
+    python scripts/extract_text.py data/samples/RE-2026-00001_scan.png
 """
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
-from autoinvoice.extraction import PdfExtractionError, extract_pdf_text
+from autoinvoice.extraction import ExtractionError, extract_text
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Print the text layer of PDF files.")
-    parser.add_argument("pdfs", nargs="+", type=Path, help="PDF file(s) to read")
+    parser = argparse.ArgumentParser(description="Print the text of PDF or image invoices.")
+    parser.add_argument("files", nargs="+", type=Path, help="PDF or image file(s) to read")
+    parser.add_argument("--lang", default="deu+eng", help="Tesseract languages (default: deu+eng)")
     args = parser.parse_args()
 
     exit_code = 0
-    for pdf in args.pdfs:
-        print(f"===== {pdf} =====")
+    for file in args.files:
+        print(f"===== {file} =====")
+        started = time.perf_counter()
         try:
-            result = extract_pdf_text(pdf)
-        except (FileNotFoundError, PdfExtractionError) as exc:
+            result = extract_text(file, lang=args.lang)
+        except (FileNotFoundError, ExtractionError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             exit_code = 1
             continue
 
-        print(f"pages: {result.page_count} | text layer: {result.has_text_layer}\n")
-        print(result.text if result.has_text_layer else "(no text layer -> needs OCR)")
+        elapsed = time.perf_counter() - started
+        print(f"method: {result.method} | pages: {result.page_count} | {elapsed:.1f}s\n")
+        print(result.text)
     return exit_code
 
 
