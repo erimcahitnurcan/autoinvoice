@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from autoinvoice.models import Invoice, LineItem, Party
+from autoinvoice.validation.vat_id import german_vat_check_digit
 
 # Fictional companies. Any resemblance to real businesses is coincidental.
 _COMPANY_NAMES = (
@@ -85,9 +86,14 @@ def _generate_party(rng: random.Random, name: str) -> Party:
         street=f"{rng.choice(_STREETS)} {rng.randint(1, 120)}",
         postal_code=postal_code,
         city=city,
-        # Random digits: format-valid German VAT ID shape, not a registered number.
-        vat_id="DE" + "".join(str(rng.randint(0, 9)) for _ in range(9)),
+        vat_id=_generate_vat_id(rng),
     )
+
+
+def _generate_vat_id(rng: random.Random) -> str:
+    """Random German VAT ID with a correct check digit (passes validation, still invented)."""
+    body = str(rng.randint(1, 9)) + "".join(str(rng.randint(0, 9)) for _ in range(7))
+    return f"DE{body}{german_vat_check_digit(body)}"
 
 
 def _generate_items(rng: random.Random) -> tuple[LineItem, ...]:
