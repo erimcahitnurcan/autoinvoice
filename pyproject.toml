@@ -17,6 +17,11 @@ where = ["src"]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = ["ocr: needs the Tesseract binary with German language data (skipped if missing)"]
+# Unclosed files or database connections fail the test run instead of passing silently.
+filterwarnings = [
+    "error::ResourceWarning",
+    "error::pytest.PytestUnraisableExceptionWarning",
+]
 
 [tool.ruff]
 line-length = 100
