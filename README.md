@@ -16,8 +16,8 @@ validates them, detects duplicates, stores the results and generates reports.
 - [x] Synthetic German invoice generator (reproducible, seed-based)
 - [x] Text extraction from PDFs (PyMuPDF)
 - [x] OCR for scanned PDFs and images (Tesseract), with automatic PDF-text/OCR routing
-- [ ] Field extraction: invoice number, dates, VAT, net and gross totals
-- [ ] Validation rules (format, date plausibility, VAT and total consistency)
+- [x] Field extraction: invoice number, dates, VAT ID, VAT rate, net and gross totals
+- [x] Validation rules (VAT ID check digit, date plausibility, VAT and total consistency)
 - [ ] Duplicate invoice detection
 - [ ] SQLite persistence
 - [ ] CSV and Excel reports
@@ -44,7 +44,9 @@ src/autoinvoice/   Application package
   formatting.py    German number and date formatting
   synthetic/       Synthetic invoice generator, PDF renderer and scan simulator
   extraction/      Text extraction: PDF text layer, Tesseract OCR and a router
-  validation/      Business rule validation
+  parsing/         Field extraction from text (OCR-tolerant regular expressions)
+  validation/      Business rules and German VAT ID check digit
+  pipeline.py      extract -> parse -> validate, per file or per folder
   storage/         SQLite persistence and duplicate detection
   reporting/       CSV and Excel export
   dashboard/       Streamlit app
@@ -103,6 +105,38 @@ scanned PDFs and images go through OCR:
 ```powershell
 python scripts/extract_text.py data/samples/RE-2026-00001.pdf data/samples/RE-2026-00001_scan.png
 ```
+
+Process and validate every invoice in a folder (exit code 1 if any invoice is
+invalid or unreadable, so the script can be used in automation):
+
+```powershell
+python scripts/process_invoices.py data/samples --details
+```
+
+```
+File                         Method    Invoice no.               Gross  Status
+--------------------------------------------------------------------------------
+falsche_summe.pdf            pdf_text  RE-2026-00901        129,00 EUR  INVALID (1)
+                             - ERROR: gross total 129,00 EUR != net 100,00 EUR + VAT 19,00 EUR = 119,00 EUR
+RE-2026-00001_scan.png       ocr       RE-2026-00001      6.773,46 EUR  OK
+```
+
+## Validation rules
+
+| Rule | Severity |
+|------|----------|
+| Required field missing (number, date, VAT ID, net, VAT, gross) | error |
+| Net + VAT ≠ gross (1 cent tolerance) | error |
+| VAT amount ≠ net × VAT rate | error |
+| German VAT ID wrong format or check digit (ISO 7064 MOD 11,10) | error |
+| Invoice date in the future, due date before invoice date | error |
+| VAT rate other than 19 %, 7 %, 0 % | warning |
+| Due date, supplier name, VAT rate or currency missing | warning |
+| Foreign VAT ID (format only, not verified offline) | warning |
+| Gross total zero or negative (credit note?) | warning |
+
+Status per invoice: `valid` (no issues), `needs_review` (warnings only),
+`invalid` (at least one error), `failed` (file could not be read).
 
 ## How text extraction works
 

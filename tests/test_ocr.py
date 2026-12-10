@@ -92,7 +92,7 @@ def test_ocr_reads_key_fields_from_noisy_scan(sample_invoice: Invoice, tmp_path:
     assert "RE-2026-00042" in text
     assert "03.11.2026" in text
     assert "1.215,05" in text
-    assert "DE123456789" in text
+    assert "DE123456788" in text
 
 
 @pytest.mark.ocr

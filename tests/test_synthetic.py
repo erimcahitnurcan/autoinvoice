@@ -8,6 +8,7 @@ import pytest
 
 from autoinvoice.models import Invoice
 from autoinvoice.synthetic import generate_invoices, render_invoice_pdf
+from autoinvoice.validation.vat_id import is_valid_german_vat_id
 
 REFERENCE_DATE = date(2026, 12, 1)
 
@@ -35,6 +36,12 @@ def test_generated_dates_are_plausible() -> None:
         assert inv.invoice_date <= REFERENCE_DATE
         assert inv.due_date > inv.invoice_date
         assert inv.supplier != inv.buyer
+
+
+def test_generated_vat_ids_pass_the_checksum() -> None:
+    for inv in generate_invoices(50, seed=11, reference_date=REFERENCE_DATE):
+        assert is_valid_german_vat_id(inv.supplier.vat_id)
+        assert is_valid_german_vat_id(inv.buyer.vat_id)
 
 
 def test_count_must_be_positive() -> None:

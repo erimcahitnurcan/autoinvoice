@@ -30,7 +30,7 @@ def supplier() -> Party:
         street="Musterstraße 12",
         postal_code="20095",
         city="Hamburg",
-        vat_id="DE123456789",
+        vat_id="DE123456788",
     )
 
 
@@ -41,7 +41,7 @@ def buyer() -> Party:
         street="Testweg 5",
         postal_code="80331",
         city="München",
-        vat_id="DE987654321",
+        vat_id="DE987654328",
     )
 
 

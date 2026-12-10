@@ -30,7 +30,7 @@ def test_extracts_key_invoice_fields(invoice_pdf: Path) -> None:
 
     assert "RE-2026-00042" in result.text
     assert "03.11.2026" in result.text
-    assert "DE123456789" in result.text
+    assert "DE123456788" in result.text
     assert "1.215,05 EUR" in result.text
 
 
