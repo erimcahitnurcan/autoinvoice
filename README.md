@@ -18,8 +18,8 @@ validates them, detects duplicates, stores the results and generates reports.
 - [x] OCR for scanned PDFs and images (Tesseract), with automatic PDF-text/OCR routing
 - [x] Field extraction: invoice number, dates, VAT ID, VAT rate, net and gross totals
 - [x] Validation rules (VAT ID check digit, date plausibility, VAT and total consistency)
-- [ ] Duplicate invoice detection
-- [ ] SQLite persistence
+- [x] Duplicate invoice detection (same file via SHA-256, same invoice via VAT ID + number)
+- [x] SQLite persistence (exact money as integer cents, schema versioning)
 - [ ] CSV and Excel reports
 - [ ] Streamlit dashboard
 - [ ] RPA workflow (folder watching and automated processing)
@@ -47,7 +47,8 @@ src/autoinvoice/   Application package
   parsing/         Field extraction from text (OCR-tolerant regular expressions)
   validation/      Business rules and German VAT ID check digit
   pipeline.py      extract -> parse -> validate, per file or per folder
-  storage/         SQLite persistence and duplicate detection
+  storage/         SQLite repository (documents and validation issues)
+  ingest.py        Store results with duplicate detection; re-runs are idempotent
   reporting/       CSV and Excel export
   dashboard/       Streamlit app
 tests/             pytest test suite
@@ -120,6 +121,37 @@ falsche_summe.pdf            pdf_text  RE-2026-00901        129,00 EUR  INVALID 
                              - ERROR: gross total 129,00 EUR != net 100,00 EUR + VAT 19,00 EUR = 119,00 EUR
 RE-2026-00001_scan.png       ocr       RE-2026-00001      6.773,46 EUR  OK
 ```
+
+Store the results in SQLite (`data/output/autoinvoice.db`, not committed) and list them:
+
+```powershell
+python scripts/ingest_invoices.py data/samples
+python scripts/ingest_invoices.py --list
+```
+
+```
+  ID  File                         Invoice no.               Gross  Status        Duplicate
+   1  RE-2026-00001.pdf            RE-2026-00001      6.773,46 EUR  valid
+   2  RE-2026-00001_scan.pdf       RE-2026-00001      6.773,46 EUR  valid         #1 (same_invoice)
+```
+
+## Duplicate detection
+
+| Case | Detected by | Result |
+|------|-------------|--------|
+| Same file again (re-run, renamed copy) | SHA-256 of the file content | skipped before processing, no OCR |
+| Same invoice in another file (PDF + scan) | supplier VAT ID + invoice number, same gross | stored as `same_invoice` duplicate |
+| Same number, different amount | supplier VAT ID + invoice number, other gross | stored as `conflicting_amount` |
+
+Invoice numbers are compared case- and whitespace-insensitively; VAT IDs are normalised.
+
+## Database
+
+Two tables: `documents` (one row per ingested file with the extracted fields,
+status and duplicate link) and `issues` (validation issues per document).
+Money is stored as **integer cents** because SQLite has no decimal type and REAL
+would introduce rounding errors. All queries use parameters (`?`), so text read
+from an invoice is never executed as SQL. `PRAGMA user_version` tracks the schema version.
 
 ## Validation rules
 
