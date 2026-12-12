@@ -21,7 +21,7 @@ validates them, detects duplicates, stores the results and generates reports.
 - [x] Duplicate invoice detection (same file via SHA-256, same invoice via VAT ID + number)
 - [x] SQLite persistence (exact money as integer cents, schema versioning)
 - [x] CSV and Excel reports (German Excel friendly, formula-injection safe)
-- [ ] Streamlit dashboard
+- [x] Streamlit dashboard (KPIs, filters, charts, invoice details, document preview, downloads)
 - [ ] RPA workflow (folder watching and automated processing)
 
 ## Tech Stack
@@ -33,7 +33,7 @@ validates them, detects duplicates, stores the results and generates reports.
 | OCR         | Tesseract, pytesseract      |
 | Data        | pandas, SQLite              |
 | Reporting   | CSV, Excel (openpyxl)       |
-| UI          | Streamlit                   |
+| UI          | Streamlit, Plotly           |
 | Quality     | pytest, ruff                |
 
 ## Project Structure
@@ -42,7 +42,7 @@ validates them, detects duplicates, stores the results and generates reports.
 src/autoinvoice/   Application package
   models.py        Invoice domain model (Decimal money, derived totals)
   formatting.py    German number and date formatting
-  synthetic/       Synthetic invoice generator, PDF renderer and scan simulator
+  synthetic/       Synthetic invoice generator, PDF renderer, scan simulator, faulty demo set
   extraction/      Text extraction: PDF text layer, Tesseract OCR and a router
   parsing/         Field extraction from text (OCR-tolerant regular expressions)
   validation/      Business rules and German VAT ID check digit
@@ -50,7 +50,7 @@ src/autoinvoice/   Application package
   storage/         SQLite repository (documents and validation issues)
   ingest.py        Store results with duplicate detection; re-runs are idempotent
   reporting/       Report data and summary, CSV and Excel export
-  dashboard/       Streamlit app
+  dashboard/       Streamlit app (data.py and charts.py are tested without a browser)
 tests/             pytest test suite
 data/samples/      Synthetic sample invoices
 scripts/           Helper scripts
@@ -153,6 +153,30 @@ Money is stored as **integer cents** because SQLite has no decimal type and REAL
 would introduce rounding errors. All queries use parameters (`?`), so text read
 from an invoice is never executed as SQL. `PRAGMA user_version` tracks the schema version.
 
+## Dashboard
+
+```powershell
+streamlit run src/autoinvoice/dashboard/app.py
+```
+
+Opens at http://localhost:8501. Click **Create demo inbox** in the sidebar to generate
+synthetic invoices with deliberate faults (manipulated total, wrong VAT ID check digit,
+future date, unusual VAT rate, corrected copy, re-sent copy, damaged upload) and process
+them, or **Process folder** to ingest your own inbox (default `data/input`).
+
+* **KPI cards:** issues, documents that need attention, duplicates and the payable total.
+* **Invoices:** search and filter by status and supplier, hide duplicates, select a row.
+* **Validation summary:** status split, issues by severity, top issue types, payable per supplier.
+* **Details:** detected issues, extracted fields and a preview of the original document.
+* **Downloads:** the CSV and Excel reports from Phase 6.
+
+The database defaults to `data/output/autoinvoice.db`; change it in the sidebar or with the
+`AUTOINVOICE_DB` environment variable. Viewing never creates an empty database.
+
+Chart choices follow a data-visualisation guide: a segmented bar instead of a donut
+(lengths compare better than angles), fixed status colours that always come with a label,
+one hue for rankings, and HTML-escaped labels because supplier names are untrusted input.
+
 ## Reports
 
 ```powershell
@@ -208,7 +232,7 @@ small dots of German umlauts ("Fälligkeitsdatum" became "Falligkeitsdatum").
 Run the tests with a coverage report:
 
 ```powershell
-pytest --cov=autoinvoice --cov-report=term-missing
+pytest --cov --cov-report=term-missing
 ```
 
 ## License

@@ -30,3 +30,8 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.coverage.run]
+# A path, not the package name: Streamlit runs dashboard/app.py as a script instead of
+# importing it, and only a path source lets coverage measure such files.
+source = ["src/autoinvoice"]
