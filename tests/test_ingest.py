@@ -5,7 +5,6 @@ import shutil
 from datetime import date
 from pathlib import Path
 
-import pymupdf
 import pytest
 
 from autoinvoice.ingest import IngestAction, ingest_file, ingest_folder, sha256_file
@@ -13,36 +12,9 @@ from autoinvoice.models import Invoice
 from autoinvoice.pipeline import ProcessingStatus
 from autoinvoice.storage import DuplicateReason, InvoiceDatabase
 from autoinvoice.synthetic import render_invoice_pdf, render_scanned_invoice
+from tests.pdf_factory import text_invoice_pdf as _text_pdf
 
 TODAY = date(2026, 12, 10)
-
-
-def _text_pdf(
-    path: Path,
-    *,
-    number: str = "RE-2026-00500",
-    vat_id: str = "DE136695976",
-    gross: str = "119,00",
-    extra_line: str = "",
-) -> Path:
-    """A minimal valid invoice PDF; ``extra_line`` changes the bytes but not the fields."""
-    lines = [
-        "Muster Handel GmbH · Weg 1 · 10115 Berlin",
-        f"Rechnungsnummer: {number}",
-        "Rechnungsdatum: 01.12.2026",
-        "Fälligkeitsdatum: 15.12.2026",
-        "Nettobetrag: 100,00 EUR",
-        "zzgl. USt. 19 %: 19,00 EUR",
-        f"Gesamtbetrag: {gross} EUR",
-        f"USt-IdNr.: {vat_id}",
-        extra_line,
-    ]
-    with pymupdf.open() as doc:
-        page = doc.new_page()
-        for index, line in enumerate(lines):
-            page.insert_text((50, 80 + 16 * index), line, fontname="helv", fontsize=10)
-        doc.save(path)
-    return path
 
 
 @pytest.fixture
