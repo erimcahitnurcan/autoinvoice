@@ -1,28 +1,56 @@
 # AutoInvoice – RPA Invoice Processor
 
+[![CI](https://github.com/erimcahitnurcan/autoinvoice/actions/workflows/ci.yml/badge.svg)](https://github.com/erimcahitnurcan/autoinvoice/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
-![Status](https://img.shields.io/badge/status-in%20development-orange)
+![Coverage](https://img.shields.io/badge/coverage-99%25-brightgreen)
+[![Ruff](https://img.shields.io/badge/code%20style-ruff-261230)](https://docs.astral.sh/ruff/)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 AutoInvoice automates the processing of PDF and image invoices: it extracts key fields,
-validates them, detects duplicates, stores the results and generates reports.
+validates them, detects duplicates, stores the results and generates reports. A bot
+watches an inbox folder and files every invoice by its result, like an RPA process in
+accounts payable.
+
+![AutoInvoice dashboard](docs/images/dashboard.png)
 
 > **Data notice:** This project uses **synthetic invoices only**. No real customer data is
 > included or required.
 
-## Features (Roadmap)
+## Features
 
-- [x] Project setup and tooling
-- [x] Synthetic German invoice generator (reproducible, seed-based)
-- [x] Text extraction from PDFs (PyMuPDF)
-- [x] OCR for scanned PDFs and images (Tesseract), with automatic PDF-text/OCR routing
-- [x] Field extraction: invoice number, dates, VAT ID, VAT rate, net and gross totals
-- [x] Validation rules (VAT ID check digit, date plausibility, VAT and total consistency)
-- [x] Duplicate invoice detection (same file via SHA-256, same invoice via VAT ID + number)
-- [x] SQLite persistence (exact money as integer cents, schema versioning)
-- [x] CSV and Excel reports (German Excel friendly, formula-injection safe)
-- [x] Streamlit dashboard (KPIs, filters, charts, invoice details, document preview, downloads)
-- [x] RPA workflow (inbox watching, filing by result, crash-safe, audit trail, Task Scheduler)
+- **Synthetic German invoice generator** (reproducible, seed-based), including a demo set
+  with deliberate faults
+- **Text extraction** from PDFs (PyMuPDF) and **OCR** for scans and images (Tesseract),
+  routed automatically
+- **Field extraction:** invoice number, dates, supplier, VAT ID, VAT rate, net and gross totals
+- **Validation rules:** VAT ID check digit, date plausibility, VAT and total consistency
+- **Duplicate detection:** same file (SHA-256), same invoice (VAT ID + number), and
+  reformatted resends (same supplier, date and total)
+- **SQLite persistence:** exact money as integer cents, schema versioning and migration
+- **CSV and Excel reports:** German Excel friendly, formula-injection safe
+- **Streamlit dashboard:** KPIs, filters, charts, invoice details, document preview, downloads
+- **RPA workflow:** inbox watching, filing by result, crash-safe, audit trail, Task Scheduler
+- **Security hardening:** resource limits for hostile files, localhost-only dashboard
+  (see [Security](#security))
+
+## How it works
+
+```mermaid
+flowchart TD
+    inbox[/"Inbox folder<br/>PDF, PNG, JPG, TIFF"/] --> watcher["RPA watcher<br/>waits for complete files"]
+    watcher --> route{"Text layer?"}
+    route -- yes --> text["PyMuPDF<br/>text extraction"]
+    route -- no --> ocr["Tesseract OCR"]
+    text --> check["Parse fields<br/>validate rules<br/>check duplicates"]
+    ocr --> check
+    check --> db[("SQLite")]
+    db --> folders["Filed into processed/,<br/>review/, duplicates/, failed/"]
+    db --> reports["CSV and Excel reports"]
+    db --> dashboard["Streamlit dashboard"]
+```
+
+Every step is a plain Python module with its own tests; the dashboard and the bot share
+the same pipeline and database.
 
 ## Tech Stack
 
@@ -34,7 +62,7 @@ validates them, detects duplicates, stores the results and generates reports.
 | Data        | pandas, SQLite              |
 | Reporting   | CSV, Excel (openpyxl)       |
 | UI          | Streamlit, Plotly           |
-| Quality     | pytest, ruff                |
+| Quality     | pytest, ruff, pip-audit, GitHub Actions |
 
 ## Project Structure
 
@@ -55,6 +83,8 @@ src/autoinvoice/   Application package
 tests/             pytest test suite
 data/samples/      Synthetic sample invoices
 scripts/           Helper scripts
+docs/images/       README screenshots
+.github/           CI workflow and Dependabot configuration
 ```
 
 ## Getting Started (Windows)
@@ -298,11 +328,20 @@ OCR preprocessing: EXIF orientation fix, grayscale, upscaling of low-resolution 
 and contrast stretching. A denoising median filter was tried and removed: it erased the
 small dots of German umlauts ("Fälligkeitsdatum" became "Falligkeitsdatum").
 
-Run the tests with a coverage report:
+## Testing and CI
+
+Run the tests with a coverage report, the linter and the dependency audit:
 
 ```powershell
 pytest --cov --cov-report=term-missing
+ruff check .
+pip-audit -r requirements.txt
 ```
+
+GitHub Actions runs the same checks on every push and pull request
+(`.github/workflows/ci.yml`): ruff, the test suite on Windows with Python 3.12 and 3.13,
+and pip-audit. The CI runner has no Tesseract, so tests marked `ocr` are skipped there
+and run locally. Actions are pinned to commit SHAs, and Dependabot proposes updates weekly.
 
 ## License
 

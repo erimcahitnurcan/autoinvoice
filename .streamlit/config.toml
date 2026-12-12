@@ -15,6 +15,9 @@ backgroundColor = "#FFFFFF"
 [browser]
 gatherUsageStats = false              # no usage statistics leave the machine
 
+[client]
+toolbarMode = "viewer"                # end-user menu only: no "Deploy" or developer options
+
 [server]
 # The dashboard has no login. Listen on this computer only, never on the network,
 # and accept only these Host headers (blocks DNS rebinding from websites).
