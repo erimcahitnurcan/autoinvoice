@@ -20,7 +20,7 @@ validates them, detects duplicates, stores the results and generates reports.
 - [x] Validation rules (VAT ID check digit, date plausibility, VAT and total consistency)
 - [x] Duplicate invoice detection (same file via SHA-256, same invoice via VAT ID + number)
 - [x] SQLite persistence (exact money as integer cents, schema versioning)
-- [ ] CSV and Excel reports
+- [x] CSV and Excel reports (German Excel friendly, formula-injection safe)
 - [ ] Streamlit dashboard
 - [ ] RPA workflow (folder watching and automated processing)
 
@@ -49,7 +49,7 @@ src/autoinvoice/   Application package
   pipeline.py      extract -> parse -> validate, per file or per folder
   storage/         SQLite repository (documents and validation issues)
   ingest.py        Store results with duplicate detection; re-runs are idempotent
-  reporting/       CSV and Excel export
+  reporting/       Report data and summary, CSV and Excel export
   dashboard/       Streamlit app
 tests/             pytest test suite
 data/samples/      Synthetic sample invoices
@@ -152,6 +152,29 @@ status and duplicate link) and `issues` (validation issues per document).
 Money is stored as **integer cents** because SQLite has no decimal type and REAL
 would introduce rounding errors. All queries use parameters (`?`), so text read
 from an invoice is never executed as SQL. `PRAGMA user_version` tracks the schema version.
+
+## Reports
+
+```powershell
+python scripts/export_reports.py
+```
+
+writes three files to `data/output/reports/` (not committed):
+
+| File | Content |
+|------|---------|
+| `invoice_report.xlsx` | **Summary** (status counts, payable totals, totals per supplier), **Invoices** (one row per document, coloured status, filters) and **Issues** |
+| `invoices.csv` | one row per document |
+| `issues.csv` | one row per validation issue |
+
+* **Payable** means readable, without validation errors and not a duplicate; these
+  are the totals accounts payable would actually pay.
+* CSV defaults to German Excel: `;` separator, decimal comma, `DD.MM.YYYY`, UTF-8 with
+  BOM. Use `--csv-style standard` for `,`, decimal point and ISO dates (e.g. pandas).
+* In Excel, amounts and dates are real numbers and dates, so they can be summed and sorted.
+* **CSV/formula injection:** file names and invoice text are untrusted. A file called
+  `=HYPERLINK(...).pdf` must not become a formula on the accountant's machine. CSV cells
+  starting with `= + - @` get a leading apostrophe; Excel cells are always written as text cells.
 
 ## Validation rules
 
