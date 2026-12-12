@@ -134,3 +134,20 @@ def test_vies_toggle_is_off_by_default(monkeypatch: pytest.MonkeyPatch, tmp_path
 
     [toggle] = [t for t in app.toggle if t.label == "Check VAT IDs online (VIES)"]
     assert toggle.value is False
+
+
+def test_xml_document_shows_e_invoice_note(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from autoinvoice.ingest import ingest_file
+    from autoinvoice.synthetic.einvoice import render_ubl_xml
+    from autoinvoice.synthetic.generator import generate_invoices
+
+    [invoice] = generate_invoices(1, seed=3)
+    xml = tmp_path / "a.xml"
+    xml.write_bytes(render_ubl_xml(invoice))
+    with InvoiceDatabase(tmp_path / "x.db") as db:
+        ingest_file(xml, db)
+
+    app = _run(monkeypatch, tmp_path / "x.db")
+
+    captions = [caption.value for caption in app.caption]
+    assert any("E-invoice (XML): no page image" in c for c in captions)

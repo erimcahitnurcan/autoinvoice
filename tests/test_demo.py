@@ -36,22 +36,23 @@ def ingested(tmp_path_factory: pytest.TempPathFactory):
     with InvoiceDatabase(root / "demo.db") as db:
         outcomes = ingest_folder(root / "inbox", db, today=TODAY)
         issues = {o.path.name: {i.code for i in db.issues_for(o.document_id)} for o in outcomes}
-        yield files, outcomes, issues
+        methods = {o.path.name: db.get(o.document_id).method for o in outcomes}
+        yield files, outcomes, issues, methods
 
 
 def test_demo_set_has_every_outcome(ingested) -> None:
-    files, outcomes, _ = ingested
+    files, outcomes, *_ = ingested
 
-    assert len(files) == len(outcomes) == 12
+    assert len(files) == len(outcomes) == 15
     statuses = Counter(o.status for o in outcomes)
-    assert statuses[ProcessingStatus.VALID] >= 5
+    assert statuses[ProcessingStatus.VALID] >= 8
     assert statuses[ProcessingStatus.NEEDS_REVIEW] >= 1
     assert statuses[ProcessingStatus.INVALID] >= 3
     assert statuses[ProcessingStatus.FAILED] == 1
 
 
 def test_demo_set_contains_both_duplicate_kinds(ingested) -> None:
-    _, outcomes, _ = ingested
+    _, outcomes, *_ = ingested
 
     reasons = {o.duplicate_reason for o in outcomes if o.action is IngestAction.DUPLICATE}
     assert reasons == {DuplicateReason.SAME_INVOICE, DuplicateReason.CONFLICTING_AMOUNT}
@@ -69,7 +70,7 @@ def test_demo_set_contains_both_duplicate_kinds(ingested) -> None:
 def test_faulty_files_raise_the_intended_issue(
     ingested, file_name: str, expected_code: str
 ) -> None:
-    _, _, issues = ingested
+    _, _, issues, _ = ingested
     assert expected_code in issues[file_name]
 
 
@@ -79,3 +80,19 @@ def test_demo_set_is_reproducible(tmp_path: Path) -> None:
 
     assert [p.name for p in first] == [p.name for p in second]
     assert [p.read_bytes() for p in first] == [p.read_bytes() for p in second]
+
+
+@pytest.mark.parametrize(
+    ("file_name", "method"),
+    [
+        ("xrechnung_ubl.xml", "xrechnung_ubl"),
+        ("xrechnung_cii.xml", "xrechnung_cii"),
+        ("zugferd.pdf", "zugferd"),
+    ],
+)
+def test_demo_set_has_clean_e_invoices(ingested, file_name: str, method: str) -> None:
+    _, outcomes, _, methods = ingested
+
+    [outcome] = [o for o in outcomes if o.path.name == file_name]
+    assert outcome.status is ProcessingStatus.VALID
+    assert methods[file_name] == method

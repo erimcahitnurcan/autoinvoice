@@ -59,6 +59,9 @@ class IssueCode(StrEnum):
     # Online check (VIES), only when it is turned on:
     VAT_ID_NOT_REGISTERED = "vat_id_not_registered"  # error: VIES says it does not exist
     VAT_ID_NOT_CHECKED = "vat_id_not_checked"  # warning: VIES could not be reached
+    # Warning: a PDF carries invoice XML (ZUGFeRD) that could not be used; the
+    # fields come from the PDF text instead.
+    E_INVOICE_NOT_USED = "e_invoice_not_used"
 
 
 @dataclass(frozen=True, slots=True)

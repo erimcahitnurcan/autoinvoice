@@ -14,6 +14,7 @@ from autoinvoice.pipeline import ProcessingStatus
 from autoinvoice.reporting import build_report
 from autoinvoice.rpa import AuditLog, Destination, WorkflowFolders, move_unique, run_once
 from autoinvoice.storage import InvoiceDatabase
+from autoinvoice.synthetic import render_invoice_pdf
 from tests.pdf_factory import text_invoice_pdf
 
 TODAY = date(2026, 12, 10)
@@ -273,3 +274,20 @@ def test_not_registered_supplier_goes_to_review_and_is_not_payable(
     assert result.destination is Destination.REVIEW
     assert db.get(result.document_id).vies_status is ViesStatus.NOT_REGISTERED
     assert build_report(db).summary.payable_count == 0
+
+
+def test_xrechnung_is_processed_and_its_pdf_twin_is_a_duplicate(
+    folders: WorkflowFolders, db: InvoiceDatabase
+) -> None:
+    from autoinvoice.synthetic.einvoice import render_ubl_xml
+    from autoinvoice.synthetic.generator import generate_invoices
+
+    [invoice] = generate_invoices(1, seed=7, reference_date=TODAY)
+    (folders.inbox / "a.xml").write_bytes(render_ubl_xml(invoice))
+    [first] = _run(folders, db)
+    render_invoice_pdf(invoice, folders.inbox / "b.pdf")
+    [second] = _run(folders, db)
+
+    assert first.destination is Destination.PROCESSED
+    assert (folders.processed / "a.xml").exists()
+    assert second.destination is Destination.DUPLICATES

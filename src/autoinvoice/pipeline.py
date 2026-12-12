@@ -9,10 +9,24 @@ from datetime import date
 from enum import StrEnum
 from pathlib import Path
 
-from autoinvoice.extraction import ExtractionError, ExtractionMethod, extract_text
-from autoinvoice.extraction.document import SUPPORTED_SUFFIXES
+from autoinvoice.einvoice import (
+    CreditNoteError,
+    EInvoiceError,
+    EInvoiceSyntax,
+    find_embedded_invoice,
+    read_e_invoice,
+)
+from autoinvoice.extraction import ExtractionError, ExtractionMethod, extract_text, limits
+from autoinvoice.extraction.document import E_INVOICE_SUFFIXES, SUPPORTED_SUFFIXES
 from autoinvoice.parsing import InvoiceFields, parse_invoice_fields
-from autoinvoice.validation import IssueCode, ValidationResult, normalize_vat_id, validate_invoice
+from autoinvoice.validation import (
+    IssueCode,
+    Severity,
+    ValidationIssue,
+    ValidationResult,
+    normalize_vat_id,
+    validate_invoice,
+)
 from autoinvoice.validation.vies import VatIdChecker, ViesResult, apply_vies
 
 
@@ -54,7 +68,7 @@ def process_document(
     """
     path = Path(path)
     try:
-        extracted = extract_text(path)
+        method, text, fields, notes = _read(path)
     except (ExtractionError, FileNotFoundError) as exc:
         return ProcessedInvoice(
             source=path,
@@ -65,8 +79,8 @@ def process_document(
             error=str(exc),
         )
 
-    fields = parse_invoice_fields(extracted.text)
     validation = validate_invoice(fields, today=today)
+    validation = ValidationResult(validation.issues + notes)
     vies = None
     offline_invalid = any(i.code is IssueCode.INVALID_VAT_ID for i in validation.issues)
     if vat_checker is not None and fields.supplier_vat_id and not offline_invalid:
@@ -74,12 +88,59 @@ def process_document(
         validation = apply_vies(validation, vies)
     return ProcessedInvoice(
         source=path,
-        method=extracted.method,
-        text=extracted.text,
+        method=method,
+        text=text,
         fields=fields,
         validation=validation,
         vies=vies,
     )
+
+
+_SYNTAX_METHODS = {
+    EInvoiceSyntax.UBL: ExtractionMethod.XRECHNUNG_UBL,
+    EInvoiceSyntax.CII: ExtractionMethod.XRECHNUNG_CII,
+}
+
+
+def _read(
+    path: Path,
+) -> tuple[ExtractionMethod, str, InvoiceFields, tuple[ValidationIssue, ...]]:
+    """Method, text, fields and extra issues of one file.
+
+    E-invoice XML is read as data. A PDF is checked for embedded invoice XML
+    (ZUGFeRD / Factur-X), which wins over its text; if that XML exists but cannot
+    be used, the text is parsed as usual and a warning says why. A credit note is
+    never parsed as an invoice, embedded or not.
+
+    Raises:
+        ExtractionError, FileNotFoundError: the file cannot be read at all.
+    """
+    if path.suffix.lower() in E_INVOICE_SUFFIXES:
+        if not path.is_file():
+            raise FileNotFoundError(f"file not found: {path}")
+        limits.check_file_size(path)
+        data = path.read_bytes()
+        invoice = read_e_invoice(data)
+        return _SYNTAX_METHODS[invoice.syntax], data.decode("utf-8", "replace"), invoice.fields, ()
+
+    extracted = extract_text(path)
+    if path.suffix.lower() == ".pdf":
+        try:
+            embedded = find_embedded_invoice(path)
+            if embedded is not None:
+                fields = read_e_invoice(embedded).fields
+                return ExtractionMethod.ZUGFERD, extracted.text, fields, ()
+        except CreditNoteError:
+            raise
+        except EInvoiceError as exc:
+            note = ValidationIssue(
+                IssueCode.E_INVOICE_NOT_USED,
+                Severity.WARNING,
+                "file",
+                f"embedded e-invoice not used: {exc}",
+            )
+            return extracted.method, extracted.text, parse_invoice_fields(extracted.text), (note,)
+    return extracted.method, extracted.text, parse_invoice_fields(extracted.text), ()
 
 
 def process_folder(

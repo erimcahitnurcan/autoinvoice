@@ -448,7 +448,12 @@ def _invoice_details(entry: ReportEntry) -> None:
             )
         with preview_tab:
             preview = render_preview(doc.file_path)
-            if preview is None:
+            if Path(doc.file_path).suffix.lower() == ".xml":
+                st.caption(
+                    "E-invoice (XML): no page image – see Extracted data for the values "
+                    "read from the XML."
+                )
+            elif preview is None:
                 st.caption(f"No preview available for {markdown_text(doc.file_path)}.")
             else:
                 st.image(preview, width=640)

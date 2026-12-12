@@ -6,10 +6,10 @@
 [![Ruff](https://img.shields.io/badge/code%20style-ruff-261230)](https://docs.astral.sh/ruff/)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-AutoInvoice automates the processing of PDF and image invoices: it extracts key fields,
-validates them, detects duplicates, stores the results and generates reports. A bot
-watches an inbox folder and files every invoice by its result, like an RPA process in
-accounts payable.
+AutoInvoice automates the processing of PDF, image and e-invoices (XRechnung, ZUGFeRD):
+it extracts key fields, validates them, detects duplicates, stores the results and
+generates reports. A bot watches an inbox folder and files every invoice by its result,
+like an RPA process in accounts payable.
 
 ![AutoInvoice dashboard](docs/images/dashboard.png)
 
@@ -20,6 +20,8 @@ accounts payable.
 
 - **Synthetic German invoice generator** (reproducible, seed-based), including a demo set
   with deliberate faults
+- **E-invoices:** reads XRechnung (UBL and CII) and ZUGFeRD / Factur-X, with safe XML
+  parsing
 - **Text extraction** from PDFs (PyMuPDF) and **OCR** for scans and images (Tesseract),
   routed automatically
 - **Field extraction:** invoice number, dates, supplier, VAT ID, VAT rate, net and gross totals
@@ -38,12 +40,15 @@ accounts payable.
 
 ```mermaid
 flowchart TD
-    inbox[/"Inbox folder<br/>PDF, PNG, JPG, TIFF"/] --> watcher["RPA watcher<br/>waits for complete files"]
-    watcher --> route{"Text layer?"}
+    inbox[/"Inbox folder<br/>PDF, PNG, JPG, TIFF, XML"/] --> watcher["RPA watcher<br/>waits for complete files"]
+    watcher --> einv{"E-invoice XML?<br/>.xml or embedded in PDF"}
+    einv -- yes --> xml["Read EN 16931 fields<br/>UBL or CII"]
+    einv -- no --> route{"Text layer?"}
     route -- yes --> text["PyMuPDF<br/>text extraction"]
     route -- no --> ocr["Tesseract OCR"]
     text --> check["Parse fields<br/>validate rules<br/>check duplicates"]
     ocr --> check
+    xml --> check
     check --> db[("SQLite")]
     db --> folders["Filed into processed/,<br/>review/, duplicates/, failed/"]
     db --> reports["CSV and Excel reports"]
@@ -59,6 +64,7 @@ the same pipeline and database.
 |-------------|-----------------------------|
 | Language    | Python 3.12+                |
 | PDF parsing | PyMuPDF                     |
+| E-invoices  | defusedxml (XRechnung, ZUGFeRD) |
 | OCR         | Tesseract, pytesseract      |
 | Data        | pandas, SQLite              |
 | Reporting   | CSV, Excel (openpyxl)       |
@@ -73,6 +79,7 @@ src/autoinvoice/   Application package
   formatting.py    German number and date formatting
   synthetic/       Synthetic invoice generator, PDF renderer, scan simulator, faulty demo set
   extraction/      Text extraction: PDF text layer, Tesseract OCR and a router
+  einvoice/        E-invoices: XRechnung / Factur-X XML reader, embedded XML in PDFs
   parsing/         Field extraction from text (OCR-tolerant regular expressions)
   validation/      Business rules and German VAT ID check digit
   pipeline.py      extract -> parse -> validate, per file or per folder
@@ -296,10 +303,41 @@ writes three files to `data/output/reports/` (not committed):
 | VAT rate other than 19 %, 7 %, 0 % | warning |
 | Due date, supplier name, VAT rate or currency missing | warning |
 | Foreign VAT ID (format only, not verified offline) | warning |
+| ZUGFeRD PDF whose embedded XML could not be used | warning |
 | Gross total zero or negative (credit note?) | warning |
 
 Status per invoice: `valid` (no issues), `needs_review` (warnings only),
 `invalid` (at least one error), `failed` (file could not be read).
+
+## E-invoices (XRechnung, ZUGFeRD)
+
+Since 2025 German businesses must be able to receive structured e-invoices (EN 16931).
+Their data is XML, so AutoInvoice reads it directly instead of guessing from text:
+
+| Input | Read from | Method shown |
+|-------|-----------|--------------|
+| XRechnung `.xml`, UBL 2.1 syntax | the XML | XRechnung (UBL) |
+| XRechnung `.xml`, UN/CEFACT CII syntax | the XML | XRechnung (CII) |
+| ZUGFeRD 2.x / Factur-X PDF | the embedded XML (`factur-x.xml`, `zugferd-invoice.xml`, `xrechnung.xml`) | ZUGFeRD / Factur-X |
+
+The fields (number, dates, supplier, VAT ID, net, VAT rate, VAT, gross, currency) then go
+through the same validation, VIES check, duplicate detection and filing as any other
+invoice: a tampered total in an XML is just as invalid as in a PDF, and the same invoice
+received as XML and as PDF is a duplicate.
+
+* **Hybrid PDFs:** the XML is the legal invoice and wins over the printed text. If the
+  embedded XML cannot be used (damaged, too large, ZUGFeRD 1.0, or the Factur-X profiles
+  MINIMUM / BASIC WL, which are not full invoices), the PDF text is read as usual and the
+  invoice gets the warning `e_invoice_not_used`, so a person looks at it.
+* **Credit notes** (UBL `CreditNote`, or a credit-note type code such as 381) are not
+  processed: they end up in `failed/`, never as payable invoices.
+* **Safe parsing:** XML is parsed with `defusedxml`; documents with a DTD are rejected, so
+  entity expansion ("billion laughs") and external entities cannot work. Embedded files
+  are unpacked with a 25 MB cap, whatever size the PDF claims.
+* **Not checked:** full conformance (XSD, Schematron, the official KoSIT validator). The
+  project checks the invoice's content, not its formal syntax.
+
+The demo set contains one XRechnung in each syntax and one ZUGFeRD PDF, all synthetic.
 
 ## Online VAT ID check (VIES)
 
@@ -339,7 +377,10 @@ as not registered: exactly what the check is for.
 Invoices are untrusted input, so the project treats them that way:
 
 * **Resource limits** (`extraction/limits.py`): at most 25 MB, 20 pages and 50 megapixels
-  per page, checked *before* rendering or decoding. Decompression bombs, giant PDF pages
+  per page, checked *before* rendering or decoding; embedded e-invoice files are unpacked
+  with the same 25 MB cap.
+* **XML:** e-invoices are parsed with `defusedxml`; a DTD is rejected, so XXE and entity
+  expansion attacks fail. Decompression bombs, giant PDF pages
   and endless PDFs end up in `failed/` instead of exhausting memory.
 * **Dashboard:** no login, so it listens on `localhost` only, with a Host allow-list against
   DNS rebinding. The database path is not editable in the browser, and **Process folder**
@@ -357,6 +398,7 @@ Invoices are untrusted input, so the project treats them that way:
 | PDF with text layer            | PyMuPDF reads text       | milliseconds    |
 | PDF without text layer (scan)  | render at 300 DPI → OCR  | ~1–2 s per page |
 | PNG / JPEG / TIFF / BMP        | preprocess → OCR         | ~1–2 s per page |
+| XRechnung XML, ZUGFeRD PDF     | XML read as data         | milliseconds    |
 
 OCR preprocessing: EXIF orientation fix, grayscale, upscaling of low-resolution images
 and contrast stretching. A denoising median filter was tried and removed: it erased the

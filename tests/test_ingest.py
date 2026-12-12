@@ -250,3 +250,18 @@ def test_unreadable_total_is_never_a_possible_duplicate(
 
     assert db.get(other.document_id).fields.gross_total is None
     assert other.action is IngestAction.STORED
+
+
+def test_ingest_folder_reads_xrechnung(
+    db: InvoiceDatabase, sample_invoice: Invoice, tmp_path: Path
+) -> None:
+    from autoinvoice.synthetic.einvoice import render_cii_xml
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    (inbox / "a.xml").write_bytes(render_cii_xml(sample_invoice))
+
+    [outcome] = ingest_folder(inbox, db, today=TODAY)
+
+    assert outcome.action is IngestAction.STORED
+    assert db.get(outcome.document_id).method == "xrechnung_cii"
