@@ -14,6 +14,7 @@ import pymupdf
 
 from autoinvoice.formatting import format_amount_de
 from autoinvoice.models import Invoice
+from autoinvoice.synthetic.einvoice import render_cii_xml, render_ubl_xml, render_zugferd_pdf
 from autoinvoice.synthetic.generator import generate_invoices
 from autoinvoice.synthetic.pdf_renderer import render_invoice_pdf, render_invoice_pdf_bytes
 
@@ -56,7 +57,8 @@ def build_demo_set(
 ) -> list[Path]:
     """Write the demo inbox to ``folder`` and return the created files, sorted by name.
 
-    Five clean invoices, then one file per fault:
+    Five clean PDF invoices and three clean e-invoices (``xrechnung_ubl.xml``,
+    ``xrechnung_cii.xml``, ``zugferd.pdf``), then one file per fault:
 
     * ``tampered_total.pdf``      printed gross does not match net + VAT (invalid)
     * ``invalid_vat_id.pdf``      supplier VAT ID with a wrong check digit (invalid)
@@ -69,8 +71,11 @@ def build_demo_set(
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     reference_date = reference_date or date.today()
-    invoices = generate_invoices(_CLEAN_COUNT + 4, seed=seed, reference_date=reference_date)
-    clean, (tampered, bad_vat, future, odd_rate) = invoices[:_CLEAN_COUNT], invoices[_CLEAN_COUNT:]
+    # The e-invoices come last so the earlier files stay the same as before.
+    invoices = generate_invoices(_CLEAN_COUNT + 7, seed=seed, reference_date=reference_date)
+    clean = invoices[:_CLEAN_COUNT]
+    tampered, bad_vat, future, odd_rate = invoices[_CLEAN_COUNT : _CLEAN_COUNT + 4]
+    ubl, cii, zugferd = invoices[_CLEAN_COUNT + 4 :]
 
     for invoice in clean:
         render_invoice_pdf(invoice, folder / f"{invoice.invoice_number}.pdf")
@@ -103,6 +108,10 @@ def build_demo_set(
     )
 
     (folder / "damaged_upload.pdf").write_bytes(b"%PDF-1.7\nupload interrupted")
+
+    (folder / "xrechnung_ubl.xml").write_bytes(render_ubl_xml(ubl))
+    (folder / "xrechnung_cii.xml").write_bytes(render_cii_xml(cii))
+    render_zugferd_pdf(zugferd, folder / "zugferd.pdf")
 
     return sorted(p for p in folder.iterdir() if p.is_file())
 

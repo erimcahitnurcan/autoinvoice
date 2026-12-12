@@ -18,7 +18,7 @@ import pymupdf
 from PIL import Image, ImageOps
 
 from autoinvoice.extraction import limits
-from autoinvoice.extraction.document import IMAGE_SUFFIXES
+from autoinvoice.extraction.document import E_INVOICE_SUFFIXES, IMAGE_SUFFIXES
 from autoinvoice.formatting import format_amount_de, format_date_de
 from autoinvoice.pipeline import ProcessingStatus
 from autoinvoice.reporting import (
@@ -175,6 +175,22 @@ def issues_frame(entry: ReportEntry) -> pd.DataFrame:
     )
 
 
+_METHOD_LABELS = {
+    "pdf_text": "PDF text layer",
+    "ocr": "OCR",
+    "xrechnung_ubl": "XRechnung (UBL)",
+    "xrechnung_cii": "XRechnung (CII)",
+    "zugferd": "ZUGFeRD / Factur-X",
+}
+
+
+def method_label(method: str | None) -> str:
+    """Readable name of how a document was read (unknown values are shown as they are)."""
+    if method is None:
+        return _MISSING
+    return _METHOD_LABELS.get(method, method)
+
+
 def extracted_fields(entry: ReportEntry) -> list[tuple[str, str]]:
     """Label/value pairs of what was read from the document, German-formatted."""
     doc, f = entry.document, entry.document.fields
@@ -191,7 +207,7 @@ def extracted_fields(entry: ReportEntry) -> list[tuple[str, str]]:
         ("VAT amount", _money(f.vat_amount, currency)),
         ("Gross total", _money(f.gross_total, currency)),
         ("VIES check", _vies_text(doc.vies_status, doc.vies_checked_at)),
-        ("Extraction method", doc.method or _MISSING),
+        ("Extraction method", method_label(doc.method)),
         ("Processed at (UTC)", doc.processed_at.strftime("%d.%m.%Y %H:%M")),
     ]
 
@@ -247,8 +263,8 @@ def _vies_text(status: str | None, checked_at: datetime | None) -> str:
 def render_preview(path: str | Path, *, width: int = 900) -> bytes | None:
     """First page of a PDF or an image as PNG bytes, or None if it cannot be shown."""
     path = Path(path)
-    if not path.is_file():
-        return None
+    if not path.is_file() or path.suffix.lower() in E_INVOICE_SUFFIXES:
+        return None  # e-invoice XML has no pages (MuPDF would render the raw XML text)
     try:
         limits.check_file_size(path)
         if path.suffix.lower() in IMAGE_SUFFIXES:

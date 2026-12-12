@@ -264,3 +264,34 @@ def test_extracted_fields_show_vies_status(
     fields = dict(extracted_fields(replace(entry, document=document)))
 
     assert fields["VIES check"] == expected
+
+
+@pytest.mark.parametrize(
+    ("method", "label"),
+    [
+        ("pdf_text", "PDF text layer"),
+        ("ocr", "OCR"),
+        ("xrechnung_ubl", "XRechnung (UBL)"),
+        ("xrechnung_cii", "XRechnung (CII)"),
+        ("zugferd", "ZUGFeRD / Factur-X"),
+        ("something_new", "something_new"),
+        (None, "-"),
+    ],
+)
+def test_method_label(method: str | None, label: str) -> None:
+    from autoinvoice.dashboard.data import method_label
+
+    assert method_label(method) == label
+
+
+def test_extracted_fields_show_the_method_label(report: Report) -> None:
+    fields = dict(extracted_fields(_entry(report, "a.pdf")))
+
+    assert fields["Extraction method"] == "PDF text layer"
+
+
+def test_xml_has_no_preview(tmp_path: Path) -> None:
+    xml = tmp_path / "a.xml"
+    xml.write_bytes(b"<Invoice/>")
+
+    assert render_preview(xml) is None

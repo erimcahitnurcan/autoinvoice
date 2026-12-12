@@ -4,6 +4,10 @@ Routing:
 * PDF with a text layer -> read the text directly (fast, exact)
 * PDF without a text layer (scanned) -> render the pages and run OCR
 * PNG / JPEG / TIFF / BMP image -> run OCR
+
+E-invoice XML (``.xml``) has no text to extract; the pipeline reads it with
+``autoinvoice.einvoice`` instead, so it is accepted (``SUPPORTED_SUFFIXES``) but
+``extract_text`` refuses it.
 """
 
 from dataclasses import dataclass
@@ -16,12 +20,16 @@ from autoinvoice.extraction.ocr import DEFAULT_DPI, DEFAULT_LANG, ocr_image_file
 from autoinvoice.extraction.pdf_text import extract_pdf_text
 
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"})
-SUPPORTED_SUFFIXES = IMAGE_SUFFIXES | {".pdf"}
+E_INVOICE_SUFFIXES = frozenset({".xml"})
+SUPPORTED_SUFFIXES = IMAGE_SUFFIXES | E_INVOICE_SUFFIXES | {".pdf"}
 
 
 class ExtractionMethod(StrEnum):
     PDF_TEXT = "pdf_text"
     OCR = "ocr"
+    XRECHNUNG_UBL = "xrechnung_ubl"
+    XRECHNUNG_CII = "xrechnung_cii"
+    ZUGFERD = "zugferd"
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +75,8 @@ def extract_text(
     if suffix in IMAGE_SUFFIXES:
         return ExtractedText(path, ocr_image_file(path, lang=lang), ExtractionMethod.OCR)
 
+    supported = sorted(SUPPORTED_SUFFIXES - E_INVOICE_SUFFIXES)
     raise UnsupportedFileTypeError(
-        f"unsupported file type {suffix!r} ({path.name}); "
-        f"supported: {', '.join(sorted(SUPPORTED_SUFFIXES))}"
+        f"unsupported file type {suffix!r} for text extraction ({path.name}); "
+        f"supported: {', '.join(supported)}"
     )
