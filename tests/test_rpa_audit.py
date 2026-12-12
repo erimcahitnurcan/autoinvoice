@@ -51,3 +51,28 @@ def test_audit_log_appends_and_keeps_umlauts(tmp_path: Path) -> None:
     assert first["file"] == "Bürotechnik.pdf"
     assert first["target"] == str(tmp_path / "x.pdf")
     assert json.loads(lines[1])["target"] is None
+
+
+def test_a_file_name_cannot_forge_log_lines(logger: logging.Logger, tmp_path: Path) -> None:
+    # On Linux a file name may contain a line break (log injection).
+    name = "a.pdf\n2026-12-12 10:00:00,000 INFO    fake.pdf -> processed\r\x1b[2J"
+    logger.info("%s -> failed", name)
+    for handler in logger.handlers:
+        handler.flush()
+
+    lines = (tmp_path / "logs" / "autoinvoice.log").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert "a.pdf\\n2026-12-12" in lines[0]
+    assert "\\r\\x1b[2J -> failed" in lines[0]
+
+
+def test_tracebacks_keep_their_lines(logger: logging.Logger, tmp_path: Path) -> None:
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        logger.exception("unexpected error with %s", "a.pdf")
+    for handler in logger.handlers:
+        handler.flush()
+
+    text = (tmp_path / "logs" / "autoinvoice.log").read_text(encoding="utf-8")
+    assert "Traceback (most recent call last):\n" in text

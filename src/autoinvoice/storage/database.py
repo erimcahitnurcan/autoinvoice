@@ -10,7 +10,10 @@ Design decisions:
 * ``PRAGMA user_version`` records the schema version for future migrations.
 """
 
+import re
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -23,7 +26,7 @@ from autoinvoice.parsing import InvoiceFields
 from autoinvoice.pipeline import ProcessedInvoice, ProcessingStatus
 from autoinvoice.validation import IssueCode, Severity, ValidationIssue, normalize_vat_id
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: invoice_number_key ignores separators and leading zeros
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS documents (
@@ -53,6 +56,8 @@ CREATE TABLE IF NOT EXISTS documents (
 CREATE INDEX IF NOT EXISTS idx_documents_sha256 ON documents(file_sha256);
 CREATE INDEX IF NOT EXISTS idx_documents_invoice_key
     ON documents(supplier_vat_id, invoice_number_key);
+CREATE INDEX IF NOT EXISTS idx_documents_similar
+    ON documents(supplier_vat_id, invoice_date, gross_total_cents);
 
 CREATE TABLE IF NOT EXISTS issues (
     id           INTEGER PRIMARY KEY,
@@ -69,6 +74,9 @@ CREATE INDEX IF NOT EXISTS idx_issues_document ON issues(document_id);
 class DuplicateReason(StrEnum):
     SAME_INVOICE = "same_invoice"  # same supplier VAT ID, number and gross total
     CONFLICTING_AMOUNT = "conflicting_amount"  # same supplier and number, different total
+    # Different number, but same supplier, invoice date and gross total: probably the
+    # same invoice sent again with a reformatted number. A human must decide.
+    POSSIBLE_DUPLICATE = "possible_duplicate"
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,9 +98,20 @@ class StoredDocument:
         return self.duplicate_of is not None
 
 
+_LEADING_ZEROS = re.compile(r"(?<!\d)0+(?=\d)", re.ASCII)
+_NOT_ALNUM = re.compile(r"[^0-9A-Z]")
+
+
 def invoice_number_key(number: str) -> str:
-    """Comparison key for invoice numbers: upper case, no whitespace."""
-    return "".join(number.split()).upper()
+    """Comparison key for invoice numbers, robust against reformatting.
+
+    Upper case, leading zeros of every digit group dropped, then every separator
+    removed: "RE-2026-00500", "re-2026/500" and "RE2026-500" all become "RE2026500",
+    while "RE-2026-00050" stays different. Zeros are dropped before the separators,
+    so a number whose groups merge ("RE202600500") gets another key; the
+    possible-duplicate check (same supplier, date and total) catches that case.
+    """
+    return _NOT_ALNUM.sub("", _LEADING_ZEROS.sub("", number.upper()))
 
 
 class InvoiceDatabase:
@@ -123,6 +142,23 @@ class InvoiceDatabase:
 
     def close(self) -> None:
         self.connection.close()
+
+    @contextmanager
+    def exclusive(self) -> Iterator[None]:
+        """Hold SQLite's write lock, so a check followed by an insert is atomic.
+
+        Other processes (the RPA bot, the dashboard) wait at their own ``exclusive()``
+        until this block ends. ``save()`` inside the block commits it, so make the
+        save the last step. Keep the block short: never run OCR inside it.
+        """
+        self.connection.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.connection.rollback()
+            raise
+        if self.connection.in_transaction:
+            self.connection.commit()
 
     # --- writing ---------------------------------------------------------------------
 
@@ -223,6 +259,26 @@ class InvoiceDatabase:
         ).fetchone()
         return _row_to_document(row) if row else None
 
+    def find_similar(
+        self, supplier_vat_id: str, invoice_date: date, gross_total: Decimal
+    ) -> StoredDocument | None:
+        """The first original, readable document with this supplier, date and gross total."""
+        row = self.connection.execute(
+            """
+            SELECT * FROM documents
+            WHERE supplier_vat_id = ? AND invoice_date = ? AND gross_total_cents = ?
+              AND duplicate_of IS NULL AND status != ?
+            ORDER BY id LIMIT 1
+            """,
+            (
+                normalize_vat_id(supplier_vat_id),
+                _date_to_text(invoice_date),
+                _to_cents(gross_total),
+                ProcessingStatus.FAILED,
+            ),
+        ).fetchone()
+        return _row_to_document(row) if row else None
+
     def find_original(self, supplier_vat_id: str, invoice_number: str) -> StoredDocument | None:
         """The first non-duplicate, readable document with this supplier and invoice number."""
         row = self.connection.execute(
@@ -252,6 +308,14 @@ class InvoiceDatabase:
         if version < SCHEMA_VERSION:
             with self.connection:
                 self.connection.executescript(_SCHEMA)
+                if 0 < version < 2:  # keys were stored with the old, weaker normalisation
+                    rows = self.connection.execute(
+                        "SELECT id, invoice_number FROM documents WHERE invoice_number IS NOT NULL"
+                    ).fetchall()
+                    self.connection.executemany(
+                        "UPDATE documents SET invoice_number_key = ? WHERE id = ?",
+                        [(invoice_number_key(r["invoice_number"]), r["id"]) for r in rows],
+                    )
                 self.connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 

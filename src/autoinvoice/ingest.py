@@ -2,9 +2,13 @@
 
 1. Same file (identical SHA-256): skipped before any processing, so re-running a
    folder is safe and never repeats slow OCR (idempotent ingestion).
-2. Same invoice in a different file (supplier VAT ID + invoice number): stored but
-   linked to the original. A different gross total under the same number is flagged
-   as a conflict, because it can indicate a corrected or a fraudulent invoice.
+2. Same invoice in a different file (supplier VAT ID + invoice number, compared
+   without separators and leading zeros): stored but linked to the original. A
+   different gross total under the same number is flagged as a conflict, because it
+   can indicate a corrected or a fraudulent invoice.
+3. Different number, but same supplier, invoice date and gross total: stored and
+   flagged as a possible duplicate. A resent invoice with a reformatted number is the
+   classic way to get paid twice.
 """
 
 import hashlib
@@ -56,16 +60,26 @@ def ingest_file(
     if existing is not None:
         return IngestOutcome(path, IngestAction.SKIPPED, existing.id, existing.status)
 
-    processed = process_document(path, today=today)
-    original = _find_original(processed, db)
-    reason = _duplicate_reason(processed, original) if original else None
+    processed = process_document(path, today=today)  # slow (OCR): outside the lock
 
-    document_id = db.save(
-        processed,
-        file_sha256=file_hash,
-        duplicate_of=original.id if original else None,
-        duplicate_reason=reason,
-    )
+    # Another process may have stored this file or invoice while we were reading it:
+    # check again and insert under SQLite's write lock, so only one becomes the original.
+    with db.exclusive():
+        existing = db.find_by_sha256(file_hash)
+        if existing is not None:
+            return IngestOutcome(path, IngestAction.SKIPPED, existing.id, existing.status)
+        original = _find_original(processed, db)
+        reason = _duplicate_reason(processed, original) if original else None
+        if original is None:
+            original = _find_similar(processed, db)
+            reason = DuplicateReason.POSSIBLE_DUPLICATE if original else None
+
+        document_id = db.save(
+            processed,
+            file_sha256=file_hash,
+            duplicate_of=original.id if original else None,
+            duplicate_reason=reason,
+        )
     return IngestOutcome(
         path=path,
         action=IngestAction.DUPLICATE if original else IngestAction.STORED,
@@ -94,6 +108,15 @@ def _find_original(processed: ProcessedInvoice, db: InvoiceDatabase) -> StoredDo
     if processed.error or not fields.supplier_vat_id or not fields.invoice_number:
         return None
     return db.find_original(fields.supplier_vat_id, fields.invoice_number)
+
+
+def _find_similar(processed: ProcessedInvoice, db: InvoiceDatabase) -> StoredDocument | None:
+    fields = processed.fields
+    if processed.error or not (fields.supplier_vat_id and fields.invoice_date):
+        return None
+    if fields.gross_total is None:
+        return None
+    return db.find_similar(fields.supplier_vat_id, fields.invoice_date, fields.gross_total)
 
 
 def _duplicate_reason(processed: ProcessedInvoice, original: StoredDocument) -> DuplicateReason:

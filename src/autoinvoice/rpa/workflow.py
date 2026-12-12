@@ -5,13 +5,15 @@ One pass (``run_once``) is safe to repeat and safe to interrupt:
 * The database is written before the file is moved. If the program stops in
   between, the next pass finds the file already stored *at the same path* and
   only finishes the move ("recovered"), instead of calling it a duplicate.
-* A file that cannot be moved (e.g. still open in another program) stays in the
-  inbox and is retried on the next pass.
+* A file that cannot be moved (e.g. still open in another program) or meets a busy
+  database stays in the inbox and is retried on the next pass. Any other error moves
+  it to failed/, so one malformed file can never block the bot forever.
 * Files in the target folders are never overwritten.
 """
 
 import logging
 import os
+import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import date
@@ -25,6 +27,9 @@ from autoinvoice.rpa.audit import LOGGER_NAME, AuditLog
 from autoinvoice.storage import DuplicateReason, InvoiceDatabase
 
 logger = logging.getLogger(LOGGER_NAME)
+
+# Errors that go away by themselves; everything else moves the file to failed/.
+_TRANSIENT_ERRORS = (OSError, sqlite3.OperationalError)
 
 # Files that are still being written by a browser, an e-mail client or Office.
 _TEMPORARY_SUFFIXES = frozenset({".tmp", ".part", ".partial", ".crdownload", ".download"})
@@ -134,9 +139,13 @@ def handle_file(
     """Process one inbox file, move it and record the decision. Never raises."""
     try:
         result = _process_and_move(path, folders, db, today)
-    except Exception as exc:  # a bot must not stop because of one file
-        logger.exception("unexpected error with %s", path.name)
+    except _TRANSIENT_ERRORS as exc:  # file locked, database busy: retry on the next pass
         result = FileResult(path, Destination.FAILED, None, error=f"{type(exc).__name__}: {exc}")
+    except Exception as exc:  # anything else: a poison file must not be retried forever
+        logger.exception("unexpected error with %s", path.name)
+        result = _move(
+            path, folders, Destination.FAILED, note=f"unexpected error: {type(exc).__name__}: {exc}"
+        )
 
     if result.error:
         logger.warning("%s: left in inbox (%s)", path.name, result.error)
@@ -214,8 +223,8 @@ def _process_and_move(
 def _destination(status: ProcessingStatus, reason: DuplicateReason | None) -> Destination:
     if reason is DuplicateReason.SAME_INVOICE:
         return Destination.DUPLICATES
-    if reason is DuplicateReason.CONFLICTING_AMOUNT:
-        return Destination.REVIEW  # same number, different amount: a human must decide
+    if reason in (DuplicateReason.CONFLICTING_AMOUNT, DuplicateReason.POSSIBLE_DUPLICATE):
+        return Destination.REVIEW  # not certain to be the same invoice: a human must decide
     return {
         ProcessingStatus.VALID: Destination.PROCESSED,
         ProcessingStatus.NEEDS_REVIEW: Destination.REVIEW,

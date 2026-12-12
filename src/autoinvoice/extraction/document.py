@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from autoinvoice.extraction import limits
 from autoinvoice.extraction.errors import UnsupportedFileTypeError
 from autoinvoice.extraction.ocr import DEFAULT_DPI, DEFAULT_LANG, ocr_image_file, ocr_pdf
 from autoinvoice.extraction.pdf_text import extract_pdf_text
@@ -49,10 +50,12 @@ def extract_text(
         FileNotFoundError: ``path`` does not exist or is not a file.
         UnsupportedFileTypeError: the suffix is not a PDF or supported image type.
         ExtractionError: the file is corrupt or OCR failed (see ``errors.py``).
+        ResourceLimitError: the file exceeds a limit in ``limits.py``.
     """
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"file not found: {path}")
+    limits.check_file_size(path)
 
     suffix = path.suffix.lower()
     if suffix == ".pdf":

@@ -16,6 +16,7 @@ import pymupdf
 import pytesseract
 from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
 
+from autoinvoice.extraction import limits
 from autoinvoice.extraction.errors import OcrError, OcrUnavailableError
 
 TESSERACT_ENV_VAR = "AUTOINVOICE_TESSERACT_CMD"
@@ -78,10 +79,9 @@ def preprocess(image: Image.Image) -> Image.Image:
     image = ImageOps.exif_transpose(image)
     image = image.convert("L")
     if image.width < _MIN_WIDTH:
-        scale = _MIN_WIDTH / image.width
-        image = image.resize(
-            (_MIN_WIDTH, round(image.height * scale)), resample=Image.Resampling.LANCZOS
-        )
+        height = round(image.height * _MIN_WIDTH / image.width)
+        limits.check_pixels(_MIN_WIDTH, height, "upscaled image")  # 1 px wide stays cheap
+        image = image.resize((_MIN_WIDTH, height), resample=Image.Resampling.LANCZOS)
     return ImageOps.autocontrast(image, cutoff=1)
 
 
@@ -98,9 +98,15 @@ def ocr_image(image: Image.Image, *, lang: str = DEFAULT_LANG) -> str:
 def ocr_image_file(path: str | Path, *, lang: str = DEFAULT_LANG) -> tuple[str, ...]:
     """OCR an image file; multi-page TIFFs return one string per page."""
     path = Path(path)
+    frames: list[Image.Image] = []
     try:
-        with Image.open(path) as image:
-            frames = [frame.copy() for frame in ImageSequence.Iterator(image)]
+        with Image.open(path) as image:  # reads only the header; pixels are decoded later
+            for index, frame in enumerate(ImageSequence.Iterator(image)):
+                limits.check_page_count(index + 1, path.name)
+                limits.check_pixels(frame.width, frame.height, path.name)
+                frames.append(frame.copy())
+    except Image.DecompressionBombError as exc:  # Pillow's own, stricter safety net
+        raise limits.ResourceLimitError(f"{path.name}: {exc}") from exc
     except (UnidentifiedImageError, OSError) as exc:
         raise OcrError(f"cannot read image {path.name}: {exc}") from exc
 
@@ -114,7 +120,12 @@ def ocr_pdf(
     path = Path(path)
     pages: list[str] = []
     with pymupdf.open(path) as doc:
+        limits.check_page_count(doc.page_count, path.name)
         for page in doc:
+            # Check the bitmap size before rendering: MuPDF would allocate it in full.
+            zoom = dpi / 72
+            name = f"{path.name} page {page.number + 1}"
+            limits.check_pixels(page.rect.width * zoom, page.rect.height * zoom, name)
             pixmap = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, alpha=False)
             image = Image.frombytes("L", (pixmap.width, pixmap.height), pixmap.samples)
             pages.append(ocr_image(image, lang=lang))

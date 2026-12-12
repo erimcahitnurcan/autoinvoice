@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pymupdf
 
+from autoinvoice.extraction import limits
 from autoinvoice.extraction.errors import PdfExtractionError
 
 # Fewer non-whitespace characters than this means "no usable text layer".
@@ -60,6 +61,7 @@ def extract_pdf_text(path: str | Path) -> PdfText:
         if doc.needs_pass:
             raise PdfExtractionError(f"{path.name} is protected by a password")
 
+        limits.check_page_count(doc.page_count, path.name)
         # sort=True orders text blocks top-to-bottom, left-to-right (reading order).
         pages = tuple(page.get_text("text", sort=True) for page in doc)
 

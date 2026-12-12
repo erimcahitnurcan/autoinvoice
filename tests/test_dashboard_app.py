@@ -48,7 +48,7 @@ def test_dashboard_shows_kpis_table_and_details(
         "Extracted data",
         "Document preview",
     ]
-    assert app.subheader[-1].value == "RE-2026-00500 · a.pdf"  # first row is selected
+    assert app.subheader[-1].value == r"RE\-2026\-00500 · a\.pdf"  # escaped Markdown
 
 
 def test_status_filter_limits_the_table(
@@ -59,7 +59,7 @@ def test_status_filter_limits_the_table(
     app.multiselect[0].set_value(["invalid"]).run()
 
     assert not app.exception
-    assert app.subheader[-1].value == "RE-2026-00700 · d.pdf"
+    assert app.subheader[-1].value == r"RE\-2026\-00700 · d\.pdf"
     assert app.tabs[0].label == "Detected issues (1)"
     assert any("1 of 6 documents" in caption.value for caption in app.caption)
 
@@ -67,14 +67,15 @@ def test_status_filter_limits_the_table(
 def test_process_folder_button_ingests_the_inbox(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    inbox = tmp_path / "inbox"
-    inbox.mkdir()
+    monkeypatch.chdir(tmp_path)  # the inbox must be inside <project>/data
+    inbox = tmp_path / "data" / "inbox"
+    inbox.mkdir(parents=True)
     text_invoice_pdf(inbox / "a.pdf")
     text_invoice_pdf(inbox / "b.pdf", extra_line="Kopie")
     db_path = tmp_path / "new.db"
     app = _run(monkeypatch, db_path)
 
-    app.sidebar.text_input[1].set_value(str(inbox))
+    app.sidebar.text_input[0].set_value("data/inbox")
     app.sidebar.button[0].click().run()
 
     assert not app.exception
@@ -86,10 +87,43 @@ def test_process_folder_button_ingests_the_inbox(
 def test_process_folder_reports_a_missing_folder(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     app = _run(monkeypatch, tmp_path / "new.db")
 
-    app.sidebar.text_input[1].set_value(str(tmp_path / "nope"))
+    app.sidebar.text_input[0].set_value("data/nope")
     app.sidebar.button[0].click().run()
 
     assert "Folder not found" in app.sidebar.error[0].value
     assert not (tmp_path / "new.db").exists()
+
+
+def test_streamlit_listens_on_localhost_only() -> None:
+    # Security: the dashboard has no login, so it must not be reachable from the network,
+    # and a fixed Host allow-list blocks DNS rebinding from websites in the browser.
+    import tomllib
+
+    config = tomllib.loads((APP.parents[3] / ".streamlit" / "config.toml").read_text("utf-8"))
+
+    assert config["server"]["address"] == "localhost"
+    assert set(config["server"]["allowedHosts"]) == {"localhost", "127.0.0.1"}
+
+
+def test_database_path_is_not_editable_in_the_browser(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app = _run(monkeypatch, tmp_path / "missing.db")
+
+    assert [field.label for field in app.text_input] == ["Inbox folder"]
+
+
+def test_processing_a_folder_outside_data_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    db_path = tmp_path / "x.db"
+    app = _run(monkeypatch, db_path)
+
+    app.text_input[0].set_value(r"\\attacker\share").run()
+    app.button[0].click().run()
+
+    assert "inside the data folder" in app.sidebar.error[0].value
+    assert not db_path.exists()
