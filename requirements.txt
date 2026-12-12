@@ -13,4 +13,4 @@ defusedxml>=0.7           # Safe parsing of untrusted e-invoice XML (no DTDs or 
 pytest>=8.0               # Test framework
 pytest-cov>=5.0           # Test coverage reports
 ruff>=0.5                 # Linter and formatter
-pip-audit>=2.7            # Checks dependencies for known vulnerabilities
+pip-audit>=2.10.1            # Checks dependencies for known vulnerabilities
