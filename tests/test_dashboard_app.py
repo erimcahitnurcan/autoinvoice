@@ -127,3 +127,10 @@ def test_processing_a_folder_outside_data_is_refused(
 
     assert "inside the data folder" in app.sidebar.error[0].value
     assert not db_path.exists()
+
+
+def test_vies_toggle_is_off_by_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    app = _run(monkeypatch, tmp_path / "missing.db")
+
+    [toggle] = [t for t in app.toggle if t.label == "Check VAT IDs online (VIES)"]
+    assert toggle.value is False

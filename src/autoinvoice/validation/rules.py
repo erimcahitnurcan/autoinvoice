@@ -56,6 +56,9 @@ class IssueCode(StrEnum):
     VAT_AMOUNT_MISMATCH = "vat_amount_mismatch"
     UNUSUAL_VAT_RATE = "unusual_vat_rate"
     NON_POSITIVE_TOTAL = "non_positive_total"
+    # Online check (VIES), only when it is turned on:
+    VAT_ID_NOT_REGISTERED = "vat_id_not_registered"  # error: VIES says it does not exist
+    VAT_ID_NOT_CHECKED = "vat_id_not_checked"  # warning: VIES could not be reached
 
 
 @dataclass(frozen=True, slots=True)

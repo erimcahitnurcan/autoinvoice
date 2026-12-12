@@ -25,8 +25,10 @@ from typing import Self
 from autoinvoice.parsing import InvoiceFields
 from autoinvoice.pipeline import ProcessedInvoice, ProcessingStatus
 from autoinvoice.validation import IssueCode, Severity, ValidationIssue, normalize_vat_id
+from autoinvoice.validation.vies import ViesStatus
 
-SCHEMA_VERSION = 2  # 2: invoice_number_key ignores separators and leading zeros
+# 2: invoice_number_key ignores separators and leading zeros; 3: VIES results and cache
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS documents (
@@ -51,6 +53,8 @@ CREATE TABLE IF NOT EXISTS documents (
     currency            TEXT,
     duplicate_of        INTEGER REFERENCES documents(id),
     duplicate_reason    TEXT,
+    vies_status         TEXT,
+    vies_checked_at     TEXT,
     CHECK ((duplicate_of IS NULL) = (duplicate_reason IS NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_documents_sha256 ON documents(file_sha256);
@@ -68,6 +72,13 @@ CREATE TABLE IF NOT EXISTS issues (
     message      TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_issues_document ON issues(document_id);
+
+-- Cache of definite VIES answers (registered or not); "unavailable" is never stored.
+CREATE TABLE IF NOT EXISTS vies_checks (
+    vat_id      TEXT    PRIMARY KEY,
+    registered  INTEGER NOT NULL,
+    checked_at  TEXT    NOT NULL
+);
 """
 
 
@@ -92,6 +103,8 @@ class StoredDocument:
     fields: InvoiceFields
     duplicate_of: int | None
     duplicate_reason: DuplicateReason | None
+    vies_status: ViesStatus | None = None
+    vies_checked_at: datetime | None = None
 
     @property
     def is_duplicate(self) -> bool:
@@ -180,8 +193,8 @@ class InvoiceDatabase:
                     invoice_number, invoice_number_key, invoice_date, due_date,
                     supplier_name, supplier_vat_id, net_total_cents, vat_rate,
                     vat_amount_cents, gross_total_cents, currency,
-                    duplicate_of, duplicate_reason
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    duplicate_of, duplicate_reason, vies_status, vies_checked_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     processed.source.name,
@@ -204,6 +217,8 @@ class InvoiceDatabase:
                     f.currency,
                     duplicate_of,
                     duplicate_reason,
+                    processed.vies.status if processed.vies else None,
+                    processed.vies.checked_at.isoformat() if processed.vies else None,
                 ),
             )
             document_id = cursor.lastrowid
@@ -252,6 +267,25 @@ class InvoiceDatabase:
             ValidationIssue(IssueCode(r["code"]), Severity(r["severity"]), r["field"], r["message"])
             for r in rows
         ]
+
+    def get_vies_check(self, vat_id: str) -> tuple[bool, datetime] | None:
+        """Cached VIES answer for a normalised VAT ID: (registered, checked at), or None."""
+        row = self.connection.execute(
+            "SELECT registered, checked_at FROM vies_checks WHERE vat_id = ?", (vat_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        return bool(row["registered"]), datetime.fromisoformat(row["checked_at"])
+
+    def save_vies_check(self, vat_id: str, registered: bool, checked_at: datetime) -> None:
+        """Store or replace the cached VIES answer for a normalised VAT ID."""
+        with self.connection:
+            self.connection.execute(
+                "INSERT INTO vies_checks (vat_id, registered, checked_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(vat_id) DO UPDATE SET "
+                "registered = excluded.registered, checked_at = excluded.checked_at",
+                (vat_id, int(registered), checked_at.isoformat()),
+            )
 
     def find_by_sha256(self, file_sha256: str) -> StoredDocument | None:
         row = self.connection.execute(
@@ -316,6 +350,16 @@ class InvoiceDatabase:
                         "UPDATE documents SET invoice_number_key = ? WHERE id = ?",
                         [(invoice_number_key(r["invoice_number"]), r["id"]) for r in rows],
                     )
+                if 0 < version < 3:  # CREATE TABLE IF NOT EXISTS leaves old tables alone
+                    columns = {
+                        row["name"]
+                        for row in self.connection.execute("PRAGMA table_info(documents)")
+                    }
+                    for column in ("vies_status", "vies_checked_at"):
+                        if column not in columns:
+                            self.connection.execute(
+                                f"ALTER TABLE documents ADD COLUMN {column} TEXT"  # constant
+                            )
                 self.connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -360,5 +404,9 @@ def _row_to_document(row: sqlite3.Row) -> StoredDocument:
         duplicate_of=row["duplicate_of"],
         duplicate_reason=(
             DuplicateReason(row["duplicate_reason"]) if row["duplicate_reason"] else None
+        ),
+        vies_status=ViesStatus(row["vies_status"]) if row["vies_status"] else None,
+        vies_checked_at=(
+            datetime.fromisoformat(row["vies_checked_at"]) if row["vies_checked_at"] else None
         ),
     )

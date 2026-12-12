@@ -3,7 +3,7 @@
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -15,6 +15,7 @@ from autoinvoice.storage import DuplicateReason, InvoiceDatabase, invoice_number
 from autoinvoice.storage.database import SCHEMA_VERSION
 from autoinvoice.synthetic import render_invoice_pdf
 from autoinvoice.validation import IssueCode, validate_invoice
+from autoinvoice.validation.vies import ViesResult, ViesStatus
 
 TODAY = date(2026, 12, 10)
 SHA_A = "a" * 64
@@ -254,3 +255,54 @@ def test_migration_recomputes_invoice_number_keys(tmp_path: Path) -> None:
         assert db.find_original("DE136695976", "RE2026-500") is not None
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+# --- VIES (schema version 3) -----------------------------------------------------------
+
+
+def test_vies_check_round_trip_and_upsert(db: InvoiceDatabase) -> None:
+    first = datetime(2026, 12, 12, 9, 0, tzinfo=UTC)
+    later = datetime(2026, 12, 13, 9, 0, tzinfo=UTC)
+
+    assert db.get_vies_check("DE136695976") is None
+    db.save_vies_check("DE136695976", True, first)
+    assert db.get_vies_check("DE136695976") == (True, first)
+    db.save_vies_check("DE136695976", False, later)
+    assert db.get_vies_check("DE136695976") == (False, later)
+
+
+def test_document_keeps_vies_result(db: InvoiceDatabase, processed: ProcessedInvoice) -> None:
+    checked = datetime(2026, 12, 12, 9, 30, tzinfo=UTC)
+    with_vies = replace(
+        processed, vies=ViesResult("DE136695976", ViesStatus.NOT_REGISTERED, checked)
+    )
+
+    stored = db.get(db.save(with_vies, file_sha256="v"))
+    plain = db.get(db.save(processed, file_sha256="p"))
+
+    assert (stored.vies_status, stored.vies_checked_at) == (ViesStatus.NOT_REGISTERED, checked)
+    assert (plain.vies_status, plain.vies_checked_at) == (None, None)
+
+
+def test_migration_v2_to_v3(tmp_path: Path) -> None:
+    path = tmp_path / "v2.db"
+    with InvoiceDatabase(path):
+        pass
+    with closing(sqlite3.connect(path)) as conn, conn:  # rebuild a version 2 database
+        conn.execute("DROP TABLE vies_checks")
+        conn.execute("ALTER TABLE documents DROP COLUMN vies_status")
+        conn.execute("ALTER TABLE documents DROP COLUMN vies_checked_at")
+        conn.execute(
+            "INSERT INTO documents (file_name, file_path, file_sha256, processed_at, status) "
+            "VALUES ('a.pdf', 'a.pdf', 'x', '2026-12-01T00:00:00+00:00', 'valid')"
+        )
+        conn.execute("PRAGMA user_version = 2")
+
+    with InvoiceDatabase(path) as db:
+        [doc] = db.list_documents()
+        assert doc.vies_status is None
+        db.save_vies_check("DE136695976", True, datetime(2026, 12, 12, tzinfo=UTC))
+    with InvoiceDatabase(path):  # opening again must not fail (migration is idempotent)
+        pass
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 3

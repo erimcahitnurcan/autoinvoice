@@ -15,8 +15,11 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
-markers = ["ocr: needs the Tesseract binary with German language data (skipped if missing)"]
+addopts = "-ra --strict-markers -m \"not network\""
+markers = [
+    "ocr: needs the Tesseract binary with German language data (skipped if missing)",
+    "network: calls a real external service (deselected by default; run with -m network)",
+]
 # Unclosed files or database connections fail the test run instead of passing silently.
 filterwarnings = [
     "error::ResourceWarning",

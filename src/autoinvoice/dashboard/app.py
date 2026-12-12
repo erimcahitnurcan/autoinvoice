@@ -36,6 +36,7 @@ from autoinvoice.pipeline import ProcessingStatus
 from autoinvoice.reporting import Report, ReportEntry, build_report
 from autoinvoice.storage import InvoiceDatabase
 from autoinvoice.synthetic.demo import build_demo_set
+from autoinvoice.validation.vies import CachedViesChecker, ViesClient
 
 DB_ENV_VAR = "AUTOINVOICE_DB"
 DEFAULT_DB = Path("data/output/autoinvoice.db")
@@ -132,13 +133,19 @@ def _sidebar() -> Path:
         inbox_text = st.text_input(
             "Inbox folder", value=str(DEFAULT_INBOX), help="A folder inside the data folder."
         )
+        vies = st.toggle(
+            "Check VAT IDs online (VIES)",
+            value=False,
+            help="Sends only the supplier VAT ID to the EU VIES service. Off by default; "
+            "the synthetic demo IDs are not registered there.",
+        )
         if st.button("Process folder", icon=":material/play_arrow:", width="stretch"):
             try:
                 inbox = resolve_inbox(inbox_text)
             except ValueError as exc:
                 st.sidebar.error(str(exc))
             else:
-                _process(inbox, db_path)
+                _process(inbox, db_path, vies=vies)
         if st.button(
             "Create demo inbox",
             icon=":material/science:",
@@ -147,19 +154,20 @@ def _sidebar() -> Path:
             "and processes them.",
         ):
             build_demo_set(DEMO_INBOX)
-            _process(DEMO_INBOX, db_path)
+            _process(DEMO_INBOX, db_path, vies=vies)
 
         st.divider()
         st.caption("All invoices in this project are synthetic test documents.")
     return db_path
 
 
-def _process(folder: Path, db_path: Path) -> None:
+def _process(folder: Path, db_path: Path, *, vies: bool = False) -> None:
     if not folder.is_dir():
         st.sidebar.error(f"Folder not found: {markdown_text(folder)}")
         return
     with st.spinner(f"Processing {folder} ..."), InvoiceDatabase(db_path) as db:
-        outcomes = ingest_folder(folder, db)
+        vat_checker = CachedViesChecker(ViesClient(), db) if vies else None
+        outcomes = ingest_folder(folder, db, vat_checker=vat_checker)
     counts = {action: sum(o.action is action for o in outcomes) for action in IngestAction}
     st.sidebar.success(
         f"{len(outcomes)} files: {counts[IngestAction.STORED]} new, "

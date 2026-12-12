@@ -25,6 +25,7 @@ from autoinvoice.ingest import IngestAction, ingest_file
 from autoinvoice.pipeline import ProcessingStatus
 from autoinvoice.rpa.audit import LOGGER_NAME, AuditLog
 from autoinvoice.storage import DuplicateReason, InvoiceDatabase
+from autoinvoice.validation.vies import VatIdChecker
 
 logger = logging.getLogger(LOGGER_NAME)
 
@@ -117,6 +118,7 @@ def run_once(
     today: date | None = None,
     audit: AuditLog | None = None,
     settle_seconds: float = 1.0,
+    vat_checker: VatIdChecker | None = None,
 ) -> list[FileResult]:
     """Handle every stable file in the inbox once (for scheduled runs)."""
     folders.ensure()
@@ -125,7 +127,10 @@ def run_once(
     if settle_seconds:
         time.sleep(settle_seconds)
     ready = tracker.ready(inbox_files(folders.inbox))
-    return [handle_file(path, folders, db, today=today, audit=audit) for path in ready]
+    return [
+        handle_file(path, folders, db, today=today, audit=audit, vat_checker=vat_checker)
+        for path in ready
+    ]
 
 
 def handle_file(
@@ -135,10 +140,11 @@ def handle_file(
     *,
     today: date | None = None,
     audit: AuditLog | None = None,
+    vat_checker: VatIdChecker | None = None,
 ) -> FileResult:
     """Process one inbox file, move it and record the decision. Never raises."""
     try:
-        result = _process_and_move(path, folders, db, today)
+        result = _process_and_move(path, folders, db, today, vat_checker)
     except _TRANSIENT_ERRORS as exc:  # file locked, database busy: retry on the next pass
         result = FileResult(path, Destination.FAILED, None, error=f"{type(exc).__name__}: {exc}")
     except Exception as exc:  # anything else: a poison file must not be retried forever
@@ -185,12 +191,16 @@ def move_unique(source: Path, folder: Path) -> Path:
 
 
 def _process_and_move(
-    path: Path, folders: WorkflowFolders, db: InvoiceDatabase, today: date | None
+    path: Path,
+    folders: WorkflowFolders,
+    db: InvoiceDatabase,
+    today: date | None,
+    vat_checker: VatIdChecker | None = None,
 ) -> FileResult:
     if path.suffix.lower() not in SUPPORTED_SUFFIXES:
         return _move(path, folders, Destination.FAILED, note="unsupported file type")
 
-    outcome = ingest_file(path, db, today=today)
+    outcome = ingest_file(path, db, today=today, vat_checker=vat_checker)
     stored = db.get(outcome.document_id)
     note, update_location = "", True
 
