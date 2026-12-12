@@ -23,7 +23,8 @@ accounts payable.
 - **Text extraction** from PDFs (PyMuPDF) and **OCR** for scans and images (Tesseract),
   routed automatically
 - **Field extraction:** invoice number, dates, supplier, VAT ID, VAT rate, net and gross totals
-- **Validation rules:** VAT ID check digit, date plausibility, VAT and total consistency
+- **Validation rules:** VAT ID check digit, date plausibility, VAT and total consistency,
+  plus an optional online VAT ID check against EU VIES
 - **Duplicate detection:** same file (SHA-256), same invoice (VAT ID + number), and
   reformatted resends (same supplier, date and total)
 - **SQLite persistence:** exact money as integer cents, schema versioning and migration
@@ -299,6 +300,39 @@ writes three files to `data/output/reports/` (not committed):
 
 Status per invoice: `valid` (no issues), `needs_review` (warnings only),
 `invalid` (at least one error), `failed` (file could not be read).
+
+## Online VAT ID check (VIES)
+
+The offline rules check a VAT ID's format and German check digit, but not whether the
+number is actually registered. The optional online check asks the EU's
+[VIES](https://ec.europa.eu/taxation_customs/vies/) service. It is **off by default**:
+
+```powershell
+python scripts/run_workflow.py --vies
+```
+
+In the dashboard, turn on **Check VAT IDs online (VIES)** in the sidebar before
+**Process folder**.
+
+| VIES answer | Issue | Result |
+|-------------|-------|--------|
+| registered | none (a foreign ID also loses its "not verified offline" warning) | unchanged |
+| not registered | `vat_id_not_registered` (error) | invalid, `review/`, not payable |
+| not reachable | `vat_id_not_checked` (warning) | needs review; processing continues |
+
+Built for an unreliable external service:
+
+* **Resilient:** 10 s timeout, two retries with backoff; VIES errors, broken or oversized
+  answers count as "not reachable". The bot never stops because of VIES.
+* **Considerate:** definite answers are cached in SQLite for 24 hours; after an outage,
+  VIES is left alone for 60 seconds instead of being asked for every file.
+* **Private:** only the VAT ID is sent. VIES may answer with a company's name and address;
+  they are never stored or shown (a random synthetic ID could belong to a real firm).
+* **Tested without internet:** the client is tested against a local fake server. One live
+  test against the EU's test endpoint runs only on request: `pytest -m network`.
+
+The synthetic demo invoices use invented VAT IDs, so with the check on they are reported
+as not registered: exactly what the check is for.
 
 ## Security
 

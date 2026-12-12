@@ -9,7 +9,7 @@ import os
 import tempfile
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -190,6 +190,7 @@ def extracted_fields(entry: ReportEntry) -> list[tuple[str, str]]:
         ("VAT rate", vat_rate),
         ("VAT amount", _money(f.vat_amount, currency)),
         ("Gross total", _money(f.gross_total, currency)),
+        ("VIES check", _vies_text(doc.vies_status, doc.vies_checked_at)),
         ("Extraction method", doc.method or _MISSING),
         ("Processed at (UTC)", doc.processed_at.strftime("%d.%m.%Y %H:%M")),
     ]
@@ -228,6 +229,19 @@ def resolve_inbox(text: str, *, root: Path = DATA_ROOT) -> Path:
     if not full.is_relative_to(os.path.abspath(root)):
         raise ValueError(f"Choose a folder inside the data folder ({root}).")
     return full
+
+
+_VIES_LABELS = {
+    "registered": "registered",
+    "not_registered": "not registered",
+    "unavailable": "not reachable",
+}
+
+
+def _vies_text(status: str | None, checked_at: datetime | None) -> str:
+    if status is None or checked_at is None:
+        return "not checked"
+    return f"{_VIES_LABELS[status]} ({format_date_de(checked_at.date())})"
 
 
 def render_preview(path: str | Path, *, width: int = 900) -> bytes | None:

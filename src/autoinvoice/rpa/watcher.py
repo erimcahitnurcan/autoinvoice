@@ -19,6 +19,7 @@ from autoinvoice.rpa.workflow import (
     inbox_files,
 )
 from autoinvoice.storage import InvoiceDatabase
+from autoinvoice.validation.vies import VatIdChecker
 
 logger = logging.getLogger(LOGGER_NAME)
 
@@ -34,6 +35,7 @@ def watch(
     audit: AuditLog | None = None,
     on_result: Callable[[FileResult], None] | None = None,
     on_cycle: Callable[[int], None] | None = None,
+    vat_checker: VatIdChecker | None = None,
 ) -> int:
     """Poll the inbox every ``interval`` seconds until stopped; return the cycles run.
 
@@ -51,7 +53,9 @@ def watch(
     while not stop.is_set() and (max_cycles is None or cycles < max_cycles):
         cycles += 1
         for path in tracker.ready(inbox_files(folders.inbox)):
-            result = handle_file(path, folders, db, today=today, audit=audit)
+            result = handle_file(
+                path, folders, db, today=today, audit=audit, vat_checker=vat_checker
+            )
             if on_result is not None:
                 on_result(result)
         if on_cycle is not None:

@@ -235,3 +235,32 @@ def test_markdown_text_escapes_every_markdown_character(text: str) -> None:
 
 def test_markdown_text_keeps_plain_text() -> None:
     assert markdown_text("RE 2026 00500 ä") == "RE 2026 00500 ä"
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("registered", "registered (12.12.2026)"),
+        ("not_registered", "not registered (12.12.2026)"),
+        ("unavailable", "not reachable (12.12.2026)"),
+        (None, "not checked"),
+    ],
+)
+def test_extracted_fields_show_vies_status(
+    status: str | None, expected: str, report: Report
+) -> None:
+    from dataclasses import replace
+    from datetime import UTC, datetime
+
+    from autoinvoice.validation.vies import ViesStatus
+
+    entry = _entry(report, "a.pdf")
+    document = replace(
+        entry.document,
+        vies_status=ViesStatus(status) if status else None,
+        vies_checked_at=datetime(2026, 12, 12, 9, 0, tzinfo=UTC) if status else None,
+    )
+
+    fields = dict(extracted_fields(replace(entry, document=document)))
+
+    assert fields["VIES check"] == expected

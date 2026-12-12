@@ -20,6 +20,7 @@ from pathlib import Path
 from autoinvoice.extraction.document import SUPPORTED_SUFFIXES
 from autoinvoice.pipeline import ProcessedInvoice, ProcessingStatus, process_document
 from autoinvoice.storage import DuplicateReason, InvoiceDatabase, StoredDocument
+from autoinvoice.validation.vies import VatIdChecker
 
 _CHUNK_SIZE = 64 * 1024
 
@@ -50,7 +51,11 @@ def sha256_file(path: str | Path) -> str:
 
 
 def ingest_file(
-    path: str | Path, db: InvoiceDatabase, *, today: date | None = None
+    path: str | Path,
+    db: InvoiceDatabase,
+    *,
+    today: date | None = None,
+    vat_checker: VatIdChecker | None = None,
 ) -> IngestOutcome:
     """Process one file and store the result, unless the same file was stored before."""
     path = Path(path)
@@ -60,7 +65,8 @@ def ingest_file(
     if existing is not None:
         return IngestOutcome(path, IngestAction.SKIPPED, existing.id, existing.status)
 
-    processed = process_document(path, today=today)  # slow (OCR): outside the lock
+    # slow (OCR, VIES): outside the lock
+    processed = process_document(path, today=today, vat_checker=vat_checker)
 
     # Another process may have stored this file or invoice while we were reading it:
     # check again and insert under SQLite's write lock, so only one becomes the original.
@@ -91,7 +97,11 @@ def ingest_file(
 
 
 def ingest_folder(
-    folder: str | Path, db: InvoiceDatabase, *, today: date | None = None
+    folder: str | Path,
+    db: InvoiceDatabase,
+    *,
+    today: date | None = None,
+    vat_checker: VatIdChecker | None = None,
 ) -> list[IngestOutcome]:
     """Ingest every supported file directly inside ``folder``, sorted by name."""
     folder = Path(folder)
@@ -100,7 +110,7 @@ def ingest_folder(
     files = sorted(
         p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_SUFFIXES
     )
-    return [ingest_file(path, db, today=today) for path in files]
+    return [ingest_file(path, db, today=today, vat_checker=vat_checker) for path in files]
 
 
 def _find_original(processed: ProcessedInvoice, db: InvoiceDatabase) -> StoredDocument | None:

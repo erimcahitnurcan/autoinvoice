@@ -3,7 +3,7 @@
 import json
 import shutil
 import sqlite3
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -255,3 +255,21 @@ def test_resent_invoice_with_reformatted_number_is_not_paid_twice(
     assert results["3_resent.pdf"].destination is Destination.REVIEW
     summary = build_report(db).summary
     assert (summary.payable_count, summary.payable_gross) == (1, Decimal("119.00"))
+
+
+def test_not_registered_supplier_goes_to_review_and_is_not_payable(
+    folders: WorkflowFolders, db: InvoiceDatabase
+) -> None:
+    from autoinvoice.validation.vies import ViesResult, ViesStatus
+
+    class NotRegistered:
+        def check(self, vat_id: str) -> ViesResult:
+            return ViesResult(vat_id, ViesStatus.NOT_REGISTERED, datetime(2026, 12, 10, tzinfo=UTC))
+
+    text_invoice_pdf(folders.inbox / "a.pdf")
+
+    [result] = _run(folders, db, vat_checker=NotRegistered())
+
+    assert result.destination is Destination.REVIEW
+    assert db.get(result.document_id).vies_status is ViesStatus.NOT_REGISTERED
+    assert build_report(db).summary.payable_count == 0
