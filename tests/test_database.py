@@ -124,6 +124,21 @@ def test_find_by_sha256(db: InvoiceDatabase, processed: ProcessedInvoice) -> Non
     assert db.find_by_sha256(SHA_B) is None
 
 
+def test_update_file_location(
+    db: InvoiceDatabase, processed: ProcessedInvoice, tmp_path: Path
+) -> None:
+    doc_id = db.save(processed, file_sha256=SHA_A)
+    moved = tmp_path / "processed" / "inv (1).pdf"
+
+    db.update_file_location(doc_id, moved)
+
+    stored = db.get(doc_id)
+    assert stored.file_path == str(moved)
+    assert stored.file_name == "inv (1).pdf"
+    with pytest.raises(KeyError):
+        db.update_file_location(999, moved)
+
+
 def test_find_original_ignores_duplicates(db: InvoiceDatabase, processed: ProcessedInvoice) -> None:
     original = db.save(processed, file_sha256=SHA_A)
     db.save(

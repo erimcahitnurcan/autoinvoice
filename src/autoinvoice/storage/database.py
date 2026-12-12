@@ -182,6 +182,17 @@ class InvoiceDatabase:
         assert document_id is not None
         return document_id
 
+    def update_file_location(self, document_id: int, path: str | Path) -> None:
+        """Record that the document's file was moved (e.g. by the RPA workflow)."""
+        path = Path(path)
+        with self.connection:
+            cursor = self.connection.execute(
+                "UPDATE documents SET file_path = ?, file_name = ? WHERE id = ?",
+                (str(path), path.name, document_id),
+            )
+        if cursor.rowcount == 0:
+            raise KeyError(f"no document with id {document_id}")
+
     # --- reading ---------------------------------------------------------------------
 
     def get(self, document_id: int) -> StoredDocument:
