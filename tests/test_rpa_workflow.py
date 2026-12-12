@@ -1,0 +1,217 @@
+"""Tests for the RPA workflow: process the inbox and move each file by its result."""
+
+import json
+import shutil
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from autoinvoice.ingest import ingest_file
+from autoinvoice.pipeline import ProcessingStatus
+from autoinvoice.rpa import AuditLog, Destination, WorkflowFolders, move_unique, run_once
+from autoinvoice.storage import InvoiceDatabase
+from tests.pdf_factory import text_invoice_pdf
+
+TODAY = date(2026, 12, 10)
+
+
+@pytest.fixture
+def folders(tmp_path: Path) -> WorkflowFolders:
+    folders = WorkflowFolders.under(tmp_path / "out", inbox=tmp_path / "inbox")
+    folders.ensure()
+    return folders
+
+
+@pytest.fixture
+def db(tmp_path: Path):
+    with InvoiceDatabase(tmp_path / "rpa.db") as database:
+        yield database
+
+
+def _run(folders: WorkflowFolders, db: InvoiceDatabase, **kwargs):
+    return run_once(folders, db, today=TODAY, settle_seconds=0, **kwargs)
+
+
+def _by_name(results):
+    return {result.source.name: result for result in results}
+
+
+def test_each_result_goes_to_its_folder(folders: WorkflowFolders, db: InvoiceDatabase) -> None:
+    inbox = folders.inbox
+    text_invoice_pdf(inbox / "a_valid.pdf")
+    text_invoice_pdf(inbox / "b_copy.pdf", extra_line="Kopie")  # same invoice as a
+    text_invoice_pdf(inbox / "c_conflict.pdf", gross="129,00")  # same number, other amount
+    text_invoice_pdf(inbox / "d_invalid.pdf", number="RE-2026-00700", gross="1,00")
+    (inbox / "f_broken.pdf").write_bytes(b"garbage")
+    (inbox / "g_notes.txt").write_text("not an invoice", encoding="utf-8")
+
+    results = _by_name(_run(folders, db))
+
+    expected = {
+        "a_valid.pdf": Destination.PROCESSED,
+        "b_copy.pdf": Destination.DUPLICATES,
+        "c_conflict.pdf": Destination.REVIEW,
+        "d_invalid.pdf": Destination.REVIEW,
+        "f_broken.pdf": Destination.FAILED,
+        "g_notes.txt": Destination.FAILED,
+    }
+    for name, destination in expected.items():
+        assert results[name].destination is destination, name
+        assert (folders.folder_for(destination) / name).is_file(), name
+    assert not any(folders.inbox.iterdir())  # inbox is empty afterwards
+
+
+def test_needs_review_goes_to_review(folders: WorkflowFolders, db: InvoiceDatabase) -> None:
+    text_invoice_pdf(folders.inbox / "odd_rate.pdf", vat_rate="16", vat="16,00", gross="116,00")
+
+    [result] = _run(folders, db)
+
+    assert result.status is ProcessingStatus.NEEDS_REVIEW
+    assert result.destination is Destination.REVIEW
+
+
+def test_database_points_to_the_moved_file(folders: WorkflowFolders, db: InvoiceDatabase) -> None:
+    text_invoice_pdf(folders.inbox / "a.pdf")
+
+    [result] = _run(folders, db)
+
+    stored = db.get(result.document_id)
+    assert Path(stored.file_path) == folders.processed / "a.pdf" == result.target
+
+
+def test_identical_file_delivered_again_goes_to_duplicates(
+    folders: WorkflowFolders, db: InvoiceDatabase
+) -> None:
+    pdf = text_invoice_pdf(folders.inbox / "a.pdf")
+    backup = shutil.copy(pdf, folders.inbox.parent / "a_backup.pdf")
+    _run(folders, db)
+
+    shutil.copy(backup, folders.inbox / "a.pdf")  # the same file arrives a second time
+    [result] = _run(folders, db)
+
+    assert result.destination is Destination.DUPLICATES
+    assert result.target == folders.duplicates / "a.pdf"
+    assert (folders.processed / "a.pdf").is_file()  # the original stays where it is
+    assert Path(db.get(result.document_id).file_path) == folders.processed / "a.pdf"
+
+
+def test_recovers_a_file_that_was_stored_but_not_moved(
+    folders: WorkflowFolders, db: InvoiceDatabase
+) -> None:
+    # Simulates a crash after the database commit and before the move.
+    pdf = text_invoice_pdf(folders.inbox / "a.pdf")
+    ingest_file(pdf, db, today=TODAY)
+
+    [result] = _run(folders, db)
+
+    assert result.destination is Destination.PROCESSED  # not "duplicates"
+    assert "recovered" in result.note
+    assert len(db.list_documents()) == 1
+
+
+def test_name_clash_never_overwrites(folders: WorkflowFolders, db: InvoiceDatabase) -> None:
+    existing = folders.processed / "a.pdf"
+    existing.write_bytes(b"older file")
+    text_invoice_pdf(folders.inbox / "a.pdf")
+
+    [result] = _run(folders, db)
+
+    assert result.target == folders.processed / "a (1).pdf"
+    assert existing.read_bytes() == b"older file"
+
+
+def test_move_unique_counts_up(tmp_path: Path) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "x.pdf").write_bytes(b"0")
+    (target / "x (1).pdf").write_bytes(b"1")
+    source = tmp_path / "x.pdf"
+    source.write_bytes(b"new")
+
+    moved = move_unique(source, target)
+
+    assert moved == target / "x (2).pdf"
+    assert moved.read_bytes() == b"new"
+    assert not source.exists()
+
+
+@pytest.mark.parametrize("name", ["~$draft.pdf", ".hidden.pdf", "upload.pdf.part", "x.tmp"])
+def test_temporary_files_are_left_alone(
+    folders: WorkflowFolders, db: InvoiceDatabase, name: str
+) -> None:
+    (folders.inbox / name).write_bytes(b"still downloading")
+
+    assert _run(folders, db) == []
+    assert (folders.inbox / name).exists()
+
+
+def test_subfolders_are_not_touched(folders: WorkflowFolders, db: InvoiceDatabase) -> None:
+    nested = folders.inbox / "archive"
+    nested.mkdir()
+    text_invoice_pdf(nested / "a.pdf")
+
+    assert _run(folders, db) == []
+    assert (nested / "a.pdf").exists()
+
+
+def test_a_locked_file_stays_in_the_inbox(
+    folders: WorkflowFolders, db: InvoiceDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text_invoice_pdf(folders.inbox / "a.pdf")
+
+    def locked(*args, **kwargs):
+        raise PermissionError("file is in use")
+
+    monkeypatch.setattr(Path, "rename", locked)
+    [result] = _run(folders, db)
+
+    assert result.error is not None and "in use" in result.error
+    assert result.target is None
+    assert (folders.inbox / "a.pdf").exists()  # retried on the next run
+
+    monkeypatch.undo()
+    [retry] = _run(folders, db)
+    assert retry.destination is Destination.PROCESSED
+    assert "recovered" in retry.note
+
+
+def test_audit_log_has_one_json_line_per_file(
+    folders: WorkflowFolders, db: InvoiceDatabase, tmp_path: Path
+) -> None:
+    text_invoice_pdf(folders.inbox / "a.pdf")
+    (folders.inbox / "b.pdf").write_bytes(b"garbage")
+    audit = AuditLog(tmp_path / "logs" / "audit.jsonl")
+
+    _run(folders, db, audit=audit)
+
+    lines = [json.loads(line) for line in audit.path.read_text(encoding="utf-8").splitlines()]
+    assert [(e["file"], e["destination"], e["status"]) for e in lines] == [
+        ("a.pdf", "processed", "valid"),
+        ("b.pdf", "failed", "failed"),
+    ]
+    assert lines[0]["document_id"] == 1
+    assert lines[0]["timestamp"].endswith("+00:00")
+
+
+def test_an_unexpected_error_does_not_stop_the_bot(
+    folders: WorkflowFolders, db: InvoiceDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import autoinvoice.rpa.workflow as workflow
+
+    real_ingest = workflow.ingest_file
+
+    def flaky(path, *args, **kwargs):
+        if path.name == "a.pdf":
+            raise RuntimeError("database is locked")
+        return real_ingest(path, *args, **kwargs)
+
+    monkeypatch.setattr(workflow, "ingest_file", flaky)
+    text_invoice_pdf(folders.inbox / "a.pdf")
+    text_invoice_pdf(folders.inbox / "b.pdf", number="RE-2026-00900")
+
+    results = _by_name(_run(folders, db))
+
+    assert "database is locked" in results["a.pdf"].error
+    assert (folders.inbox / "a.pdf").exists()  # retried on the next pass
+    assert results["b.pdf"].destination is Destination.PROCESSED

@@ -22,7 +22,7 @@ validates them, detects duplicates, stores the results and generates reports.
 - [x] SQLite persistence (exact money as integer cents, schema versioning)
 - [x] CSV and Excel reports (German Excel friendly, formula-injection safe)
 - [x] Streamlit dashboard (KPIs, filters, charts, invoice details, document preview, downloads)
-- [ ] RPA workflow (folder watching and automated processing)
+- [x] RPA workflow (inbox watching, filing by result, crash-safe, audit trail, Task Scheduler)
 
 ## Tech Stack
 
@@ -51,6 +51,7 @@ src/autoinvoice/   Application package
   ingest.py        Store results with duplicate detection; re-runs are idempotent
   reporting/       Report data and summary, CSV and Excel export
   dashboard/       Streamlit app (data.py and charts.py are tested without a browser)
+  rpa/             Inbox workflow: watcher, routing and moving, logging and audit trail
 tests/             pytest test suite
 data/samples/      Synthetic sample invoices
 scripts/           Helper scripts
@@ -152,6 +153,51 @@ status and duplicate link) and `issues` (validation issues per document).
 Money is stored as **integer cents** because SQLite has no decimal type and REAL
 would introduce rounding errors. All queries use parameters (`?`), so text read
 from an invoice is never executed as SQL. `PRAGMA user_version` tracks the schema version.
+
+## RPA workflow
+
+The bot watches an inbox folder, processes every new invoice and files it by result:
+
+```powershell
+python scripts/run_workflow.py           # watch data/input until Ctrl+C
+python scripts/run_workflow.py --once    # one pass, for scheduled runs
+```
+
+| Result | Moved to `data/output/...` |
+|--------|----------------------------|
+| valid | `processed/` |
+| needs review or invalid | `review/` |
+| same number, different amount | `review/` (a human must decide) |
+| same invoice in another file, or the identical file again | `duplicates/` |
+| unreadable or not an invoice file type | `failed/` |
+
+* **Waits for complete files:** a file is handled only after its size and modification
+  time stayed the same across two polls, so half-copied PDFs are never read.
+  Temporary files (`~$...`, `.part`, `.crdownload`, `.tmp`) and subfolders are ignored.
+* **Crash-safe:** the database is written before the file is moved. If the bot stops in
+  between, the next pass recognises the file at the same path and finishes the move
+  instead of filing it as a duplicate. A file that is still open elsewhere stays in the
+  inbox and is retried.
+* **Never overwrites:** name clashes become `invoice (1).pdf`, `invoice (2).pdf`, ...
+* **Traceable:** `data/output/logs/autoinvoice.log` (rotating, for operators) and
+  `data/output/logs/audit.jsonl` (append-only, one JSON line per file and decision).
+* The database keeps the new location, so the dashboard preview still works after a move.
+* Polling instead of file-system events: no extra dependency, and it behaves the same
+  on network shares, where change notifications are unreliable.
+
+### Run it with the Windows Task Scheduler
+
+Run once in PowerShell from the project root to register a pass every 15 minutes
+(remove it again with `Unregister-ScheduledTask -TaskName AutoInvoice`):
+
+```powershell
+$action = New-ScheduledTaskAction -Execute "$PWD\.venv\Scripts\python.exe" -Argument "scripts\run_workflow.py --once" -WorkingDirectory $PWD
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 15)
+Register-ScheduledTask -TaskName "AutoInvoice" -Action $action -Trigger $trigger
+```
+
+`--once` exits with code 1 when a file had to stay in the inbox, so the Task Scheduler
+history shows failed runs.
 
 ## Dashboard
 
