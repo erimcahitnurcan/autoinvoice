@@ -1,0 +1,16 @@
+# AutoInvoice dashboard theme (light). Run: streamlit run src/autoinvoice/dashboard/app.py
+
+[theme]
+base = "light"
+primaryColor = "#1F3A5F"              # AutoInvoice navy, same as the Excel report header
+backgroundColor = "#F5F6F8"           # page plane
+secondaryBackgroundColor = "#FFFFFF"  # inputs and widgets
+textColor = "#191919"
+borderColor = "#E3E6EB"
+baseRadius = "0.75rem"
+
+[theme.sidebar]
+backgroundColor = "#FFFFFF"
+
+[browser]
+gatherUsageStats = false              # no usage statistics leave the machine

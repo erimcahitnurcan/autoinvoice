@@ -7,7 +7,7 @@ import pymupdf
 import pytest
 
 from autoinvoice.models import Invoice
-from autoinvoice.synthetic import generate_invoices, render_invoice_pdf
+from autoinvoice.synthetic import generate_invoices, render_invoice_pdf, render_invoice_pdf_bytes
 from autoinvoice.validation.vat_id import is_valid_german_vat_id
 
 REFERENCE_DATE = date(2026, 12, 1)
@@ -61,3 +61,21 @@ def test_render_creates_single_page_pdf(sample_invoice: Invoice, tmp_path: Path)
 def test_render_creates_missing_parent_folders(sample_invoice: Invoice, tmp_path: Path) -> None:
     pdf_path = render_invoice_pdf(sample_invoice, tmp_path / "nested" / "dir" / "invoice.pdf")
     assert pdf_path.is_file()
+
+
+def test_rendering_is_byte_identical(sample_invoice: Invoice) -> None:
+    # Same invoice -> same bytes -> same SHA-256, so re-generated files are recognised
+    # as already ingested instead of being processed again.
+    assert render_invoice_pdf_bytes(sample_invoice) == render_invoice_pdf_bytes(sample_invoice)
+
+
+def test_a_company_keeps_its_address_and_vat_id_across_invoices() -> None:
+    # Real suppliers have one VAT ID; reports group suppliers by it.
+    parties: dict[str, set] = {}
+    for inv in generate_invoices(40, seed=7):
+        for party in (inv.supplier, inv.buyer):
+            parties.setdefault(party.name, set()).add(party)
+
+    assert all(len(variants) == 1 for variants in parties.values())
+    vat_ids = [next(iter(variants)).vat_id for variants in parties.values()]
+    assert len(set(vat_ids)) == len(vat_ids)  # and no two companies share one

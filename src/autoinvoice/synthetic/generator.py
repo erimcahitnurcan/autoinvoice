@@ -62,10 +62,17 @@ def generate_invoices(
 
     rng = random.Random(seed)
     reference_date = reference_date or date.today()
-    return [_generate_invoice(rng, sequence, reference_date) for sequence in range(1, count + 1)]
+    # One fixed address and VAT ID per company, like a real supplier master record.
+    parties = {name: _generate_party(rng, name) for name in _COMPANY_NAMES}
+    return [
+        _generate_invoice(rng, sequence, reference_date, parties)
+        for sequence in range(1, count + 1)
+    ]
 
 
-def _generate_invoice(rng: random.Random, sequence: int, reference_date: date) -> Invoice:
+def _generate_invoice(
+    rng: random.Random, sequence: int, reference_date: date, parties: dict[str, Party]
+) -> Invoice:
     supplier_name, buyer_name = rng.sample(_COMPANY_NAMES, k=2)
     invoice_date = reference_date - timedelta(days=rng.randint(0, _MAX_INVOICE_AGE_DAYS))
 
@@ -73,8 +80,8 @@ def _generate_invoice(rng: random.Random, sequence: int, reference_date: date) -
         invoice_number=f"RE-{invoice_date.year}-{sequence:05d}",
         invoice_date=invoice_date,
         due_date=invoice_date + timedelta(days=rng.choice(_PAYMENT_TERMS_DAYS)),
-        supplier=_generate_party(rng, supplier_name),
-        buyer=_generate_party(rng, buyer_name),
+        supplier=parties[supplier_name],
+        buyer=parties[buyer_name],
         items=_generate_items(rng),
     )
 

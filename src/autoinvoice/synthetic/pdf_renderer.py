@@ -33,7 +33,7 @@ def render_invoice_pdf_bytes(invoice: Invoice) -> bytes:
         page = doc.new_page(width=_PAGE_WIDTH, height=_PAGE_HEIGHT)
         _draw_invoice(page, invoice)
         doc.set_metadata({"title": f"Rechnung {invoice.invoice_number}", "creator": "AutoInvoice"})
-        return doc.tobytes()
+        return doc.tobytes(no_new_id=True)  # no random /ID: same invoice, same bytes
 
 
 def _draw_invoice(page: pymupdf.Page, invoice: Invoice) -> None:
