@@ -8,6 +8,7 @@ from autoinvoice.extraction.errors import (
     PdfExtractionError,
     UnsupportedFileTypeError,
 )
+from autoinvoice.extraction.limits import ResourceLimitError
 from autoinvoice.extraction.pdf_text import PdfText, extract_pdf_text
 
 __all__ = [
@@ -18,6 +19,7 @@ __all__ = [
     "OcrUnavailableError",
     "PdfExtractionError",
     "PdfText",
+    "ResourceLimitError",
     "UnsupportedFileTypeError",
     "extract_pdf_text",
     "extract_text",

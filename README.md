@@ -143,8 +143,12 @@ python scripts/ingest_invoices.py --list
 | Same file again (re-run, renamed copy) | SHA-256 of the file content | skipped before processing, no OCR |
 | Same invoice in another file (PDF + scan) | supplier VAT ID + invoice number, same gross | stored as `same_invoice` duplicate |
 | Same number, different amount | supplier VAT ID + invoice number, other gross | stored as `conflicting_amount` |
+| Other number, same supplier, date and gross | supplier VAT ID + invoice date + gross | stored as `possible_duplicate` |
 
-Invoice numbers are compared case- and whitespace-insensitively; VAT IDs are normalised.
+Invoice numbers are compared without case, separators and leading zeros
+(`RE-2026-00500` = `re-2026/500`); VAT IDs are normalised. The last rule catches an invoice
+sent again under a reformatted number, the classic way to get paid twice. Duplicates are
+never counted as payable.
 
 ## Database
 
@@ -167,7 +171,7 @@ python scripts/run_workflow.py --once    # one pass, for scheduled runs
 |--------|----------------------------|
 | valid | `processed/` |
 | needs review or invalid | `review/` |
-| same number, different amount | `review/` (a human must decide) |
+| same number, different amount, or a possible duplicate | `review/` (a human must decide) |
 | same invoice in another file, or the identical file again | `duplicates/` |
 | unreadable or not an invoice file type | `failed/` |
 
@@ -176,8 +180,9 @@ python scripts/run_workflow.py --once    # one pass, for scheduled runs
   Temporary files (`~$...`, `.part`, `.crdownload`, `.tmp`) and subfolders are ignored.
 * **Crash-safe:** the database is written before the file is moved. If the bot stops in
   between, the next pass recognises the file at the same path and finishes the move
-  instead of filing it as a duplicate. A file that is still open elsewhere stays in the
-  inbox and is retried.
+  instead of filing it as a duplicate. A file that is still open elsewhere, or a busy
+  database, leaves it in the inbox for a retry; any other error moves it to `failed/`,
+  so one malformed file can never block the bot.
 * **Never overwrites:** name clashes become `invoice (1).pdf`, `invoice (2).pdf`, ...
 * **Traceable:** `data/output/logs/autoinvoice.log` (rotating, for operators) and
   `data/output/logs/audit.jsonl` (append-only, one JSON line per file and decision).
@@ -216,8 +221,10 @@ them, or **Process folder** to ingest your own inbox (default `data/input`).
 * **Details:** detected issues, extracted fields and a preview of the original document.
 * **Downloads:** the CSV and Excel reports from Phase 6.
 
-The database defaults to `data/output/autoinvoice.db`; change it in the sidebar or with the
-`AUTOINVOICE_DB` environment variable. Viewing never creates an empty database.
+The database defaults to `data/output/autoinvoice.db`; change it with the `AUTOINVOICE_DB`
+environment variable. Viewing never creates an empty database. The dashboard has no login, so
+`.streamlit/config.toml` makes it listen on localhost only, and **Process folder** accepts only
+folders inside `data/`.
 
 Chart choices follow a data-visualisation guide: a segmented bar instead of a donut
 (lengths compare better than angles), fixed status colours that always come with a label,
@@ -262,6 +269,22 @@ writes three files to `data/output/reports/` (not committed):
 
 Status per invoice: `valid` (no issues), `needs_review` (warnings only),
 `invalid` (at least one error), `failed` (file could not be read).
+
+## Security
+
+Invoices are untrusted input, so the project treats them that way:
+
+* **Resource limits** (`extraction/limits.py`): at most 25 MB, 20 pages and 50 megapixels
+  per page, checked *before* rendering or decoding. Decompression bombs, giant PDF pages
+  and endless PDFs end up in `failed/` instead of exhausting memory.
+* **Dashboard:** no login, so it listens on `localhost` only, with a Host allow-list against
+  DNS rebinding. The database path is not editable in the browser, and **Process folder**
+  accepts only folders inside `data/` (network paths would leak Windows credentials).
+* **Output encoding:** SQL uses placeholders only; CSV/Excel cells cannot become formulas;
+  file names and invoice text are escaped in HTML, Markdown, charts and log lines.
+* **Duplicate payments:** see [Duplicate detection](#duplicate-detection); concurrent runs
+  (scheduled bot + dashboard) re-check under SQLite's write lock before storing.
+* **Data:** every invoice in this repository is synthetic; no secrets are stored.
 
 ## How text extraction works
 

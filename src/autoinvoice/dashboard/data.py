@@ -5,6 +5,7 @@ starting Streamlit; ``app.py`` only lays the results out.
 """
 
 import io
+import os
 import tempfile
 from collections import Counter
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ import pandas as pd
 import pymupdf
 from PIL import Image, ImageOps
 
+from autoinvoice.extraction import limits
 from autoinvoice.extraction.document import IMAGE_SUFFIXES
 from autoinvoice.formatting import format_amount_de, format_date_de
 from autoinvoice.pipeline import ProcessingStatus
@@ -193,16 +195,54 @@ def extracted_fields(entry: ReportEntry) -> list[tuple[str, str]]:
     ]
 
 
+# Streamlit renders headings, alerts and captions as Markdown (links, images, ":red[..]"
+# colours, ":material/..:" icons, LaTeX). CommonMark lets *every* ASCII punctuation
+# character be backslash-escaped, so escaping all of them is complete, not a denylist.
+_MARKDOWN_ESCAPES = {ord(char): "\\" + char for char in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"} | {
+    ord(char): " " for char in "\r\n\t\v\f"
+}
+
+
+def markdown_text(value: object) -> str:
+    """``value`` as Markdown that displays literally (file names, error text, invoice data)."""
+    return str(value).translate(_MARKDOWN_ESCAPES)
+
+
+# The dashboard may only process folders below this one (relative to the project root).
+DATA_ROOT = Path("data")
+
+
+def resolve_inbox(text: str, *, root: Path = DATA_ROOT) -> Path:
+    """Absolute path of a folder typed in the browser, allowed only inside ``root``.
+
+    The check is purely lexical, on purpose: resolving ``\\\\host\\share`` would already
+    make Windows connect to that host and send the user's NTLM credentials.
+
+    Raises:
+        ValueError: the path is empty, a network/device path or outside ``root``.
+    """
+    raw = text.strip()
+    if not raw or raw[:2].replace("/", "\\") == "\\\\":  # UNC, \\?\ and \\.\ device paths
+        raise ValueError("Choose a folder inside the data folder; network paths are not allowed.")
+    full = Path(os.path.abspath(raw))  # abspath only normalises text; it opens nothing
+    if not full.is_relative_to(os.path.abspath(root)):
+        raise ValueError(f"Choose a folder inside the data folder ({root}).")
+    return full
+
+
 def render_preview(path: str | Path, *, width: int = 900) -> bytes | None:
     """First page of a PDF or an image as PNG bytes, or None if it cannot be shown."""
     path = Path(path)
     if not path.is_file():
         return None
     try:
+        limits.check_file_size(path)
         if path.suffix.lower() in IMAGE_SUFFIXES:
-            with Image.open(path) as image:
+            with Image.open(path) as image:  # header only; pixels are decoded below
+                limits.check_pixels(image.width, image.height, path.name)
                 page = ImageOps.exif_transpose(image).convert("RGB")
                 height = round(page.height * width / page.width)
+                limits.check_pixels(width, height, path.name)
                 buffer = io.BytesIO()
                 page.resize((width, height), Image.Resampling.LANCZOS).save(buffer, "PNG")
                 return buffer.getvalue()
@@ -211,7 +251,10 @@ def render_preview(path: str | Path, *, width: int = 900) -> bytes | None:
                 return None
             page = doc[0]
             zoom = width / page.rect.width
+            limits.check_pixels(width, page.rect.height * zoom, path.name)  # before rendering
             return page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)).tobytes("png")
+    except (limits.ResourceLimitError, Image.DecompressionBombError):
+        return None  # untrusted file too large to preview safely
     except (RuntimeError, ValueError, OSError):  # pymupdf and PIL errors for broken files
         return None
 

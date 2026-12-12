@@ -16,6 +16,26 @@ LOGGER_NAME = "autoinvoice.rpa"
 _LOG_FORMAT = "%(asctime)s %(levelname)-7s %(message)s"
 _MAX_LOG_BYTES = 1_000_000
 _LOG_BACKUPS = 5
+# Line breaks and terminal escape codes in file names must not forge log lines.
+_CONTROL_ESCAPES = {code: f"\\x{code:02x}" for code in [*range(32), 127]} | {
+    ord("\n"): "\\n",
+    ord("\r"): "\\r",
+    ord("\t"): "\\t",
+    0x85: "\\x85",
+    0x2028: "\\u2028",
+    0x2029: "\\u2029",
+}
+
+
+class _OneLinePerMessage(logging.Filter):
+    """Escape control characters in the message; tracebacks keep their line breaks."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        safe = message.translate(_CONTROL_ESCAPES)
+        if safe != message:
+            record.msg, record.args = safe, None
+        return True
 
 
 def configure_logging(log_file: str | Path, *, level: int = logging.INFO) -> logging.Logger:
@@ -35,6 +55,7 @@ def configure_logging(log_file: str | Path, *, level: int = logging.INFO) -> log
     console_handler = logging.StreamHandler()
     for handler in (file_handler, console_handler):
         handler.setFormatter(formatter)
+        handler.addFilter(_OneLinePerMessage())
         logger.addHandler(handler)
     return logger
 

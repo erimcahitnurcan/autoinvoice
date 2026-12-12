@@ -11,7 +11,8 @@ import pytest
 
 from autoinvoice.models import Invoice
 from autoinvoice.pipeline import ProcessedInvoice, ProcessingStatus, process_document
-from autoinvoice.storage import DuplicateReason, InvoiceDatabase
+from autoinvoice.storage import DuplicateReason, InvoiceDatabase, invoice_number_key
+from autoinvoice.storage.database import SCHEMA_VERSION
 from autoinvoice.synthetic import render_invoice_pdf
 from autoinvoice.validation import IssueCode, validate_invoice
 
@@ -50,7 +51,7 @@ def test_creates_schema_with_version(tmp_path: Path) -> None:
         }
         version = conn.execute("PRAGMA user_version").fetchone()[0]
     assert {"documents", "issues"} <= tables
-    assert version == 1
+    assert version == SCHEMA_VERSION
 
 
 def test_refuses_newer_schema_and_releases_the_file(tmp_path: Path) -> None:
@@ -218,3 +219,38 @@ def test_list_documents_in_insertion_order(
 def test_get_unknown_id_raises(db: InvoiceDatabase) -> None:
     with pytest.raises(KeyError):
         db.get(42)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "same"),
+    [
+        ("RE-2026-00500", "RE-2026-0500", True),
+        ("RE-2026-00500", "re 2026/500", True),
+        ("RE-2026-00500", "RE2026-00500", True),
+        ("RE-2026-00500", "RE-2026-00050", False),
+        ("RE-2026-00500", "RE-2026-00501", False),
+        ("A-1", "A-10", False),
+        ("0", "00", True),
+    ],
+)
+def test_invoice_number_key(a: str, b: str, same: bool) -> None:
+    assert (invoice_number_key(a) == invoice_number_key(b)) is same
+
+
+def test_migration_recomputes_invoice_number_keys(tmp_path: Path) -> None:
+    path = tmp_path / "v1.db"
+    with InvoiceDatabase(path) as db:
+        pass
+    with closing(sqlite3.connect(path)) as conn, conn:  # simulate a version 1 database
+        conn.execute(
+            "INSERT INTO documents (file_name, file_path, file_sha256, processed_at, status, "
+            "invoice_number, invoice_number_key, supplier_vat_id) "
+            "VALUES ('a.pdf', 'a.pdf', 'x', '2026-12-01', 'valid', "
+            "'RE-2026-00500', 'RE-2026-00500', 'DE136695976')"
+        )
+        conn.execute("PRAGMA user_version = 1")
+
+    with InvoiceDatabase(path) as db:
+        assert db.find_original("DE136695976", "RE2026-500") is not None
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION

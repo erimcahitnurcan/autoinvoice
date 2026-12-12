@@ -2,13 +2,16 @@
 
 import json
 import shutil
+import sqlite3
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from autoinvoice.ingest import ingest_file
 from autoinvoice.pipeline import ProcessingStatus
+from autoinvoice.reporting import build_report
 from autoinvoice.rpa import AuditLog, Destination, WorkflowFolders, move_unique, run_once
 from autoinvoice.storage import InvoiceDatabase
 from tests.pdf_factory import text_invoice_pdf
@@ -194,7 +197,7 @@ def test_audit_log_has_one_json_line_per_file(
     assert lines[0]["timestamp"].endswith("+00:00")
 
 
-def test_an_unexpected_error_does_not_stop_the_bot(
+def test_a_transient_error_leaves_the_file_for_a_retry(
     folders: WorkflowFolders, db: InvoiceDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import autoinvoice.rpa.workflow as workflow
@@ -203,7 +206,7 @@ def test_an_unexpected_error_does_not_stop_the_bot(
 
     def flaky(path, *args, **kwargs):
         if path.name == "a.pdf":
-            raise RuntimeError("database is locked")
+            raise sqlite3.OperationalError("database is locked")
         return real_ingest(path, *args, **kwargs)
 
     monkeypatch.setattr(workflow, "ingest_file", flaky)
@@ -215,3 +218,40 @@ def test_an_unexpected_error_does_not_stop_the_bot(
     assert "database is locked" in results["a.pdf"].error
     assert (folders.inbox / "a.pdf").exists()  # retried on the next pass
     assert results["b.pdf"].destination is Destination.PROCESSED
+
+
+def test_an_unexpected_error_moves_the_file_to_failed(
+    folders: WorkflowFolders, db: InvoiceDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A poison file must not be retried forever (security audit finding).
+    import autoinvoice.rpa.workflow as workflow
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("parser crashed")
+
+    monkeypatch.setattr(workflow, "ingest_file", broken)
+    text_invoice_pdf(folders.inbox / "a.pdf")
+
+    [result] = _run(folders, db)
+
+    assert result.destination is Destination.FAILED
+    assert result.error is None
+    assert "RuntimeError: parser crashed" in result.note
+    assert (folders.failed / "a.pdf").is_file()
+
+
+def test_resent_invoice_with_reformatted_number_is_not_paid_twice(
+    folders: WorkflowFolders, db: InvoiceDatabase
+) -> None:
+    # Security audit: these three files used to land in processed/ and triple the total.
+    text_invoice_pdf(folders.inbox / "1_original.pdf", number="RE-2026-00500")
+    text_invoice_pdf(folders.inbox / "2_resent.pdf", number="RE-2026-0500")
+    text_invoice_pdf(folders.inbox / "3_resent.pdf", number="RE202600500")
+
+    results = _by_name(_run(folders, db))
+
+    assert results["1_original.pdf"].destination is Destination.PROCESSED
+    assert results["2_resent.pdf"].destination is Destination.DUPLICATES
+    assert results["3_resent.pdf"].destination is Destination.REVIEW
+    summary = build_report(db).summary
+    assert (summary.payable_count, summary.payable_gross) == (1, Decimal("119.00"))

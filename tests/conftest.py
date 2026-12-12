@@ -27,7 +27,7 @@ def populated_db(tmp_path: Path) -> Iterator[InvoiceDatabase]:
     2. b.pdf      valid      Nordlicht Bürotechnik GmbH  214,00 EUR (7 % VAT)
     3. c.pdf      valid      duplicate of #1
     4. d.pdf      invalid    gross does not match net + VAT
-    5. =1+2.pdf   valid      Muster Handel GmbH   119,00 EUR (file name looks like a formula)
+    5. =1+2.pdf   valid      Muster Handel GmbH   119,00 EUR, 02.12. (name looks like a formula)
     6. z.pdf      failed     unreadable
     """
     inbox = tmp_path / "inbox"
@@ -46,7 +46,8 @@ def populated_db(tmp_path: Path) -> Iterator[InvoiceDatabase]:
         ),
         text_invoice_pdf(inbox / "c.pdf", extra_line="Kopie"),
         text_invoice_pdf(inbox / "d.pdf", number="RE-2026-00700", gross="129,00"),
-        text_invoice_pdf(inbox / "=1+2.pdf", number="RE-2026-00800"),
+        # Another date: same supplier, date and total would be a possible duplicate.
+        text_invoice_pdf(inbox / "=1+2.pdf", number="RE-2026-00800", invoice_date="02.12.2026"),
     ]
     broken = inbox / "z.pdf"
     broken.write_bytes(b"garbage")

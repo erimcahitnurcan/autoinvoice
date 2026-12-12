@@ -5,7 +5,8 @@ Run from the project root, with the virtual environment active:
     streamlit run src/autoinvoice/dashboard/app.py
 
 The database path defaults to ``data/output/autoinvoice.db`` and can be changed
-in the sidebar or with the ``AUTOINVOICE_DB`` environment variable.
+with the ``AUTOINVOICE_DB`` environment variable (not in the browser, on purpose).
+The dashboard has no login: ``.streamlit/config.toml`` binds it to localhost only.
 """
 
 import html
@@ -24,8 +25,10 @@ from autoinvoice.dashboard.data import (
     invoices_frame,
     issue_type_counts,
     issues_frame,
+    markdown_text,
     render_preview,
     report_downloads,
+    resolve_inbox,
 )
 from autoinvoice.formatting import format_amount_de
 from autoinvoice.ingest import IngestAction, ingest_folder
@@ -120,12 +123,22 @@ def _sidebar() -> Path:
             unsafe_allow_html=True,
         )
         st.caption("DATA SOURCE")
-        db_path = Path(st.text_input("Database", value=os.environ.get(DB_ENV_VAR, str(DEFAULT_DB))))
+        # Set by whoever starts the server, never by the browser: a typed path could
+        # create or alter SQLite files anywhere, or point to a network share.
+        db_path = Path(os.environ.get(DB_ENV_VAR, str(DEFAULT_DB)))
+        st.markdown(f"Database: `{db_path.name}`", help=f"{DB_ENV_VAR} environment variable")
 
         st.caption("WORKFLOW")
-        inbox = Path(st.text_input("Inbox folder", value=str(DEFAULT_INBOX)))
+        inbox_text = st.text_input(
+            "Inbox folder", value=str(DEFAULT_INBOX), help="A folder inside the data folder."
+        )
         if st.button("Process folder", icon=":material/play_arrow:", width="stretch"):
-            _process(inbox, db_path)
+            try:
+                inbox = resolve_inbox(inbox_text)
+            except ValueError as exc:
+                st.sidebar.error(str(exc))
+            else:
+                _process(inbox, db_path)
         if st.button(
             "Create demo inbox",
             icon=":material/science:",
@@ -143,7 +156,7 @@ def _sidebar() -> Path:
 
 def _process(folder: Path, db_path: Path) -> None:
     if not folder.is_dir():
-        st.sidebar.error(f"Folder not found: {folder}")
+        st.sidebar.error(f"Folder not found: {markdown_text(folder)}")
         return
     with st.spinner(f"Processing {folder} ..."), InvoiceDatabase(db_path) as db:
         outcomes = ingest_folder(folder, db)
@@ -391,7 +404,7 @@ def _invoice_details(entry: ReportEntry) -> None:
     doc = entry.document
     with st.container(border=True):
         number = doc.fields.invoice_number or "Unreadable document"
-        st.subheader(f"{number} · {doc.file_name}", anchor=False)
+        st.subheader(f"{markdown_text(number)} · {markdown_text(doc.file_name)}", anchor=False)
         if doc.is_duplicate:
             st.warning(
                 f"Duplicate of document #{doc.duplicate_of} ({doc.duplicate_reason}). "
@@ -399,7 +412,7 @@ def _invoice_details(entry: ReportEntry) -> None:
                 icon=":material/content_copy:",
             )
         if doc.error:
-            st.error(doc.error, icon=":material/error:")
+            st.error(markdown_text(doc.error), icon=":material/error:")
 
         issues_tab, data_tab, preview_tab = st.tabs(
             [f"Detected issues ({len(entry.issues)})", "Extracted data", "Document preview"]
@@ -428,7 +441,7 @@ def _invoice_details(entry: ReportEntry) -> None:
         with preview_tab:
             preview = render_preview(doc.file_path)
             if preview is None:
-                st.caption(f"No preview available for {doc.file_path}.")
+                st.caption(f"No preview available for {markdown_text(doc.file_path)}.")
             else:
                 st.image(preview, width=640)
 
