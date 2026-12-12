@@ -6,7 +6,7 @@ pandas>=2.2               # Tabular data handling for reports
 openpyxl>=3.1             # Excel (.xlsx) export backend for pandas
 streamlit>=1.68.0           # Web dashboard
 plotly>=6.0               # Interactive dashboard charts
-python-dateutil>=2.9      # Robust date parsing for invoice dates
+python-dateutil>=4.0.0      # Robust date parsing for invoice dates
 defusedxml>=0.7           # Safe parsing of untrusted e-invoice XML (no DTDs or entities)
 
 # --- Development dependencies ---
