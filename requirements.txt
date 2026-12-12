@@ -12,3 +12,4 @@ python-dateutil>=2.9      # Robust date parsing for invoice dates
 pytest>=8.0               # Test framework
 pytest-cov>=5.0           # Test coverage reports
 ruff>=0.5                 # Linter and formatter
+pip-audit>=2.7            # Checks dependencies for known vulnerabilities

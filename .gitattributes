@@ -1,0 +1,18 @@
+# Same line endings on every machine and in CI, whatever core.autocrlf says.
+* text=auto eol=lf
+
+# PowerShell and batch scripts need CRLF on Windows.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files: never touch them.
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.tif binary
+*.tiff binary
+*.bmp binary
+*.xlsx binary
+*.db binary
